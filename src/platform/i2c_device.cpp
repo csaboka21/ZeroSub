@@ -137,7 +137,43 @@ bool Device::write(uint8_t reg, const uint8_t* data, std::size_t length) {
     return ::ioctl(fd_, I2C_RDWR, &transfer) == 1;
 }
 
+bool Device::read_raw(uint8_t* data, std::size_t length) {
+    if (length == 0 || length > kMaxWriteBytes) {
+        return false;
+    }
+    i2c_msg message{};
+    message.addr = address_;
+    message.flags = I2C_M_RD;
+    message.len = static_cast<uint16_t>(length);
+    message.buf = data;
+    i2c_rdwr_ioctl_data transfer{&message, 1};
+    return ::ioctl(fd_, I2C_RDWR, &transfer) == 1;
+}
+
+bool Device::write_raw(const uint8_t* data, std::size_t length) {
+    if (length == 0 || length > kMaxWriteBytes) {
+        return false;
+    }
+    uint8_t buffer[kMaxWriteBytes];
+    std::memcpy(buffer, data, length);
+    i2c_msg message{};
+    message.addr = address_;
+    message.flags = 0;
+    message.len = static_cast<uint16_t>(length);
+    message.buf = buffer;
+    i2c_rdwr_ioctl_data transfer{&message, 1};
+    return ::ioctl(fd_, I2C_RDWR, &transfer) == 1;
+}
+
 #else // !ZEROSUB_HAVE_I2CDEV
+
+bool Device::read_raw(uint8_t*, std::size_t) {
+    return false;
+}
+
+bool Device::write_raw(const uint8_t*, std::size_t) {
+    return false;
+}
 
 std::unique_ptr<Device> Device::open(const std::string& bus, uint8_t, std::string& error, bool* busy) {
     if (busy) {

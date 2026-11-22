@@ -15,6 +15,8 @@ namespace {
 
 constexpr int32_t kRowWidth = 304;
 constexpr int32_t kRowHeight = 17;
+/* Rows that fit in the page content at once. */
+constexpr std::size_t kVisibleRows = 6;
 
 /* Row titles, in the order of the model's menu item enums. */
 constexpr std::array<const char*, model::kMainMenuItemCount> kMainTitles = {
@@ -22,6 +24,7 @@ constexpr std::array<const char*, model::kMainMenuItemCount> kMainTitles = {
     "Infrared",
     "NFC",
     "IMU",
+    "Units",
     "Web Files",
     "Dark mode",
 };
@@ -57,6 +60,13 @@ constexpr std::array<const char*, model::kImuMenuItemCount> kImuTitles = {
     "Level",
 };
 
+constexpr std::array<const char*, model::kUnitsMenuItemCount> kUnitsTitles = {
+    "I2C Scan",
+    "ENV Sensor",
+    "UART Monitor",
+    "GPIO Pins",
+};
+
 /* The row titles of one menu page. */
 const char* const* titles_of(model::AppPage page, std::size_t& count) {
     switch (page) {
@@ -75,6 +85,9 @@ const char* const* titles_of(model::AppPage page, std::size_t& count) {
         case model::AppPage::ImuMenu:
             count = kImuTitles.size();
             return kImuTitles.data();
+        case model::AppPage::UnitsMenu:
+            count = kUnitsTitles.size();
+            return kUnitsTitles.data();
         default:
             count = kMainTitles.size();
             return kMainTitles.data();
@@ -98,10 +111,20 @@ std::vector<view::widgets::NavHint> MenuScreen::nav_hints() const {
 void MenuScreen::build_content(lv_obj_t* content) {
     auto* list = lv_obj_create(content);
     lv_obj_remove_style_all(list);
-    lv_obj_set_size(list, kRowWidth, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(list, 1, 0);
-    lv_obj_clear_flag(list, LV_OBJ_FLAG_SCROLLABLE);
+    /* Six rows fit; a longer menu scrolls to keep the selection in view. */
+    std::size_t row_count = 0;
+    titles_of(page_, row_count);
+    if (row_count > kVisibleRows) {
+        lv_obj_set_size(list, kRowWidth, static_cast<int32_t>(kVisibleRows) * (kRowHeight + 1) - 1);
+        lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
+        lv_obj_set_scroll_dir(list, LV_DIR_VER);
+    }
+    else {
+        lv_obj_set_size(list, kRowWidth, LV_SIZE_CONTENT);
+        lv_obj_clear_flag(list, LV_OBJ_FLAG_SCROLLABLE);
+    }
     /* A short menu sits at the top; a full one fills the page either way. */
     lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 2);
 
@@ -172,6 +195,11 @@ void MenuScreen::refresh() {
 
         lv_obj_set_style_bg_color(row.container, colors.primary, 0);
         lv_obj_set_style_bg_opa(row.container, index == selected ? LV_OPA_30 : LV_OPA_TRANSP, 0);
+        if (index == selected) {
+            /* The first refresh runs while the page is still being built. */
+            lv_obj_update_layout(row.container);
+            lv_obj_scroll_to_view(row.container, LV_ANIM_OFF);
+        }
         lv_obj_set_style_text_color(row.title, colors.text, 0);
         lv_obj_set_style_text_color(row.detail, colors.primary, 0);
 

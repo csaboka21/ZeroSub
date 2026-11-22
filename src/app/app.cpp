@@ -325,6 +325,12 @@ int Application::run() {
     imu_config.enabled = config.imu_enabled;
     imu_config.i2c_device = config.imu_i2c_device;
     view_model.configure_imu(imu_config);
+    platform::GroveConfig grove_config;
+    grove_config.gpio_chip = config.units_gpio_chip;
+    grove_config.switch_gpio = config.units_switch_gpio;
+    grove_config.i2c_device = config.units_i2c_device;
+    grove_config.uart_device = config.units_uart_device;
+    view_model.configure_units(grove_config);
     view_model.configure_web(config.web_port);
     LOG_INFO("cc1101 spi device: {}",
              radio_config.spi_device.empty() ? "(not configured)" : radio_config.spi_device);

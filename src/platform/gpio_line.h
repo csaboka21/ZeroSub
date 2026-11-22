@@ -41,9 +41,13 @@ private:
  */
 class InputLine {
 public:
+    /* The line's internal pull resistor. AsIs leaves whatever the pin has now. */
+    enum class Bias { AsIs, PullUp, PullDown, Off };
+
     static std::unique_ptr<InputLine> request(const std::string& chip_path,
                                               unsigned int line_offset,
-                                              std::string& error);
+                                              std::string& error,
+                                              Bias bias = Bias::AsIs);
 
     ~InputLine();
     InputLine(const InputLine&) = delete;

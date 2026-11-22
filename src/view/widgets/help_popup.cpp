@@ -435,6 +435,81 @@ constexpr HelpPage kImuLevelHelp = {
     4,
 };
 
+constexpr HelpPage kUnitsMenuHelp = {
+    "UNITS",
+    {{
+        {"", "M5Stack units on the Grove port"},
+        {"F / X", "Move the selection"},
+        {"C / ENTER", "Open item"},
+        {"ESC", "Back to the main menu"},
+        {"", ""},
+        {"", ""},
+        {"", ""},
+        {"", ""},
+    }},
+    4,
+};
+
+constexpr HelpPage kUnitScanHelp = {
+    "I2C SCAN",
+    {{
+        {"", "Lists every address that answers on"},
+        {"", "I2C1, with the unit usually there"},
+        {"", "[driver]: a kernel driver owns it"},
+        {"F / X", "Scroll the list"},
+        {"Z / ESC", "Back to the menu"},
+        {"", ""},
+        {"", ""},
+        {"", ""},
+    }},
+    5,
+};
+
+constexpr HelpPage kUnitEnvHelp = {
+    "ENV",
+    {{
+        {"", "ENV I-IV: SHT3x / SHT4x humidity,"},
+        {"", "QMP6988 / BMP280 pressure"},
+        {"", "Reads once a second; replug any time"},
+        {"Z / ESC", "Back to the menu"},
+        {"", ""},
+        {"", ""},
+        {"", ""},
+        {"", ""},
+    }},
+    4,
+};
+
+constexpr HelpPage kUnitUartHelp = {
+    "UART",
+    {{
+        {"", "Shows what the unit sends on G15"},
+        {"", "NMEA from a GPS unit is summarised"},
+        {"F / X", "Faster / slower baud rate"},
+        {"ENTER", "Text or hex"},
+        {"0", "Clear"},
+        {"Z / ESC", "Back to the menu"},
+        {"", ""},
+        {"", ""},
+    }},
+    6,
+};
+
+constexpr HelpPage kUnitGpioHelp = {
+    "GPIO",
+    {{
+        {"", "Yellow = G14, white = G15 (3.3 V)"},
+        {"F / X", "Pick a pin"},
+        {"ENTER", "Input, output low, output high"},
+        {"P", "Pull-up, pull-down or none"},
+        {"0", "Clear the edge counts"},
+        {"Z / ESC", "Back to the menu"},
+        {"", ""},
+        {"", ""},
+    }},
+    6,
+};
+
 constexpr HelpPage kWebFilesHelp = {
     "WEB FILES",
     {{
@@ -488,6 +563,16 @@ const HelpPage& help_for(model::AppPage page, bool infrared_info) {
             return kImuCompassHelp;
         case model::AppPage::ImuLevel:
             return kImuLevelHelp;
+        case model::AppPage::UnitsMenu:
+            return kUnitsMenuHelp;
+        case model::AppPage::UnitScan:
+            return kUnitScanHelp;
+        case model::AppPage::UnitEnv:
+            return kUnitEnvHelp;
+        case model::AppPage::UnitUart:
+            return kUnitUartHelp;
+        case model::AppPage::UnitGpio:
+            return kUnitGpioHelp;
         case model::AppPage::WebFiles:
             return kWebFilesHelp;
         case model::AppPage::AddManually:

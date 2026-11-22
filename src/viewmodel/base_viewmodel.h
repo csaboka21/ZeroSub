@@ -10,6 +10,7 @@
 #include "capture_store.h"
 #include "cc1101.h"
 #include "ir_store.h"
+#include "grove_worker.h"
 #include "imu_worker.h"
 #include "ir_transceiver.h"
 #include "nfc_worker.h"
@@ -207,6 +208,16 @@ public:
     int32_t imu_calibration_percent() const;
 
     /*
+     * Units: M5Stack units on the Grove port. Four pages share these: I2C
+     * Scan, ENV, UART and GPIO. The revision changes with every new status.
+     */
+    lv_subject_t* units_revision_subject();
+    lv_subject_t* units_message_subject();
+    const platform::GroveWorker::Status& units_status() const;
+    /* The highlighted row: a found address (I2C Scan) or a pin (GPIO). */
+    std::size_t units_selection() const;
+
+    /*
      * Web Files: an HTTP file manager for the home folder, running while the
      * page is open. The revision changes with the server's status and the
      * network addresses.
@@ -381,6 +392,17 @@ public:
     /* Back to factory: no gyro offset, no level zero. */
     void imu_clear();
 
+    /* The Grove port's switch, I2C bus, UART and GPIO chip. */
+    void configure_units(const platform::GroveConfig& config);
+    /* Up / down: scroll the list (I2C Scan), change the baud rate (UART) or pick a pin (GPIO). */
+    void units_move(bool down);
+    /* Enter: text / hex (UART), or the next pin mode: input, low, high (GPIO). */
+    void units_activate();
+    /* P: the next pull resistor of the selected input pin (GPIO). */
+    void units_cycle_pull();
+    /* 0: clear the received data (UART) or the edge counts (GPIO). */
+    void units_clear();
+
     /* First port the web server tries. */
     void configure_web(uint16_t port);
     /* A new PIN for the web server; every browser has to log in again. */
@@ -486,6 +508,13 @@ private:
     void imu_set_message();
     void imu_touch();
     static void imu_timer_cb(lv_timer_t* timer);
+
+    void sync_units_activity();
+    void poll_units();
+    void units_set_message();
+    void units_touch();
+    void units_send_pins();
+    static void units_timer_cb(lv_timer_t* timer);
 
     void sync_web_activity();
     void poll_web();
@@ -598,6 +627,25 @@ private:
     bool imu_field_seen_{false};
     std::array<float, 3> imu_field_min_{};
     std::array<float, 3> imu_field_max_{};
+
+    reactive::IntSubject units_revision_subject_;
+    reactive::StringSubject<96> units_message_subject_;
+    /* The Grove worker runs while a Units page is shown, in that page's mode. */
+    platform::GroveConfig units_config_;
+    std::unique_ptr<platform::GroveWorker> units_worker_;
+    lv_timer_t* units_timer_{nullptr};
+    uint32_t units_seen_revision_{0};
+    platform::GroveWorker::Status units_status_;
+    std::size_t units_selection_{0};
+    /* UART and GPIO settings, kept between visits. */
+    std::size_t units_baud_index_{0};
+    bool units_hex_{false};
+    std::array<platform::GroveWorker::PinMode, 2> units_pin_modes_{platform::GroveWorker::PinMode::Input,
+                                                                    platform::GroveWorker::PinMode::Input};
+    std::array<platform::GroveWorker::Bias, 2> units_pin_biases_{platform::GroveWorker::Bias::PullUp,
+                                                                  platform::GroveWorker::Bias::PullUp};
+    /* Edge counts at the last clear, subtracted from what the worker reports. */
+    std::array<uint32_t, 2> units_edge_base_{};
 
     reactive::IntSubject web_revision_subject_;
     uint16_t web_port_{8080};

@@ -42,7 +42,7 @@ In this example project, we used small MVVM-style structure around LVGL:
 
 Pages, modelled on the Flipper Zero Sub-GHz app's feature set:
 
-- **Main menu**: one row per tool, then settings. Today that is **Sub-GHz**, **Infrared**, **NFC**, **IMU**, **Web Files** and the dark mode toggle; new tools get a row of their own here.
+- **Main menu**: one row per tool, then settings. Today that is **Sub-GHz**, **Infrared**, **NFC**, **IMU**, **Units**, **Web Files** and the dark mode toggle; new tools get a row of their own here.
 - **Sub-GHz menu**: one row per Sub-GHz page, listed below.
 - **Frequency Analyzer**: sweeps 17 common Sub-GHz channels between 300 and 925 MHz, shows the strongest one and a level bar per channel.
 - **Signal Meter**: live RSSI on one frequency, with a selectable modulation preset.
@@ -63,6 +63,7 @@ Pages, modelled on the Flipper Zero Sub-GHz app's feature set:
 - **Motion**: live acceleration, rotation and magnetic field from the BMI270 and BMM150, with pitch, roll and temperature.
 - **Compass**: a heading dial from the BMM150, after a short calibration.
 - **Level**: a bubble level with pitch and roll, and a level point you can set.
+- **Units menu**: tests M5Stack units on the Grove port: **I2C Scan**, **ENV Sensor**, **UART Monitor** and **GPIO Pins**. See [Units](#units).
 - **Web Files**: serves the home folder to a browser on the same network while the page is open, behind a PIN shown on the device. See [Web Files](#web-files).
 - **125 kHz RFID menu**: Read, Saved, Add Manually and Key, for EM4100 keys on a home-made coil front-end.
   Hidden for now: the main menu has no row for it, though the code is still built. See [125 kHz RFID](#125-khz-rfid).
@@ -131,6 +132,9 @@ Pages, modelled on the Flipper Zero Sub-GHz app's feature set:
 - `src/platform/imu_sensors.*`, `bmi270_config.*`, `i2c_device.*`: BMI270 and BMM150 drivers on i2c-dev, and the BMI270's config blob.
 - `src/platform/imu_worker.*`: the thread that finds the chips (or their IIO devices) and reads them.
 - `src/viewmodel/base_viewmodel_imu.cpp`, `src/view/screens/imu_screen.*`: the IMU tool's state, calibration and pages.
+- `src/model/units/m5_units.*`: M5Stack unit names by I2C address, SHT3x / SHT4x / BMP280 / QMP6988 conversions, and the NMEA (GPS) parser.
+- `src/platform/grove_worker.*`: the Grove port's I2C/UART switch and the thread behind the four Units pages.
+- `src/viewmodel/base_viewmodel_units.cpp`, `src/view/screens/units_screen.*`: the Units tool's state and pages.
 - `src/model/rfid/em4100.*`: the EM4100 frame (header, row and column parity), its Manchester half-bits, and the decoder that turns reader pulses back into IDs.
 - `src/platform/rfid_store.*`: the key library and the Flipper `.rfid` file reader and writer.
 - `src/platform/rfid_emulator.*`: the real-time thread that plays a key on the coil front-end's GPIOs.
@@ -907,6 +911,63 @@ shows the total tilt in degrees, or `Level` within 1°, with pitch and roll belo
 current tilt as level, for a surface that is not quite flat or a device in a case; `0` goes back to
 the sensor's own level.
 
+## Units
+
+The Units tool tests M5Stack units plugged into the CardputerZero's **Grove** (HY2.0-4P) port. The port's
+yellow and white pins are either I2C1 (G2 SDA / G3 SCL) or the UART (G14 TXD / G15 RXD). G4 drives the
+I2C/UART switch: high selects I2C, low (the default) the UART. Each page sets the switch for itself, and
+leaving the page sets it back to UART.
+
+- **Power.** The Grove 5V output is switched by the M5IOE1 IO expander, whose registers are not
+  documented, so the app does not drive it. Turn it on in the system **Settings > ExtPort**. If the
+  system image has an LED-class control with `grove` in its name, the app switches that on itself. While
+  nothing answers, the message line shows the power hint.
+- **Shared bus.** I2C1 also carries the CardputerZero's own chips: the audio codec (`0x10`), RTC (`0x32`),
+  keyboard (`0x34`), IO expander (`0x4F`) and IMU (`0x68`). A unit at one of those addresses clashes
+  with them.
+- **Desktop builds** have no Grove port; the pages say so.
+
+```ini
+[units]
+gpio_chip=/dev/gpiochip0
+switch_gpio=4
+i2c_device=
+uart_device=/dev/serial0
+```
+
+`i2c_device` left empty is `/dev/i2c-1`. Leave `switch_gpio` empty to never touch the switch.
+
+### I2C Scan
+
+Probes every address from `0x08` to `0x77` once a second and lists the ones that answer, with the unit
+usually found there (`0x44   ENV III / IV (SHT30 / SHT40)`). Addresses several units share list all of
+them. `[driver]` means a kernel driver owns the address, so it was not probed. On-board chips are
+marked `(on-board)`.
+
+### ENV Sensor
+
+Temperature, humidity and pressure from ENV units: ENV II (SHT30 + BMP280), ENV III (SHT30 + QMP6988)
+and ENV IV (SHT40 + BMP280). The SHT is looked for at `0x44` / `0x45` (SHT3x first, then SHT4x), the
+barometer at `0x70` / `0x56` (QMP6988) and `0x76` / `0x77` (BMP280). Readings come once a second. After
+three failed reads the page forgets the unit and looks again, so units can be swapped while it is open.
+The temperature comes from the SHT when there is one, otherwise from the barometer.
+
+### UART Monitor
+
+Shows what a UART unit sends to G15, as text or as hex bytes (`Enter`). `F` / `X` change the baud rate
+(9600 to 230400; 9600 suits the GPS unit). `0` clears the screen. NMEA sentences (`$GPGGA`, `$GPRMC`,
+checked against their checksums) are summarised on the message line: satellites, position, altitude and
+UTC time. The UART needs `enable_uart=1` in `config.txt` and no serial console on it; the page refuses to
+open a UART that has a console. It only receives.
+
+### GPIO Pins
+
+The two Grove signal pins as plain GPIOs, for button, PIR, limit-switch, relay and LED units: yellow is
+G14, white is G15 (the switch stays on the UART side). `F` / `X` pick a pin, `Enter` cycles input, output
+low and output high, and `P` cycles the input's pull-up, pull-down or none. Inputs show their level and
+count level changes (`0` clears the counts). The pins are 3.3 V logic. Leaving the page gives them back
+their UART function.
+
 ## Web Files
 
 **Web Files** on the main menu turns the device into a small file server for a
@@ -1315,7 +1376,7 @@ By default, the debian package is copied to '$HOME' folder, normally it's under 
 On your device, install the copied package with `apt` and replace the package file name with the one you copied:
 
 ```shell
-sudo apt install --no-install-recommends ./ZeroSub_0.18.18_rev1_arm64.deb
+sudo apt install --no-install-recommends ./ZeroSub_0.18.19_rev1_arm64.deb
 ```
 
 
@@ -1486,7 +1547,7 @@ Debian packages are produced with CPack and written to `dist/`. The package file
 Default example:
 
 ```text
-dist/ZeroSub_0.18.18_rev1_arm64.deb
+dist/ZeroSub_0.18.19_rev1_arm64.deb
 ```
 
 Package layout:

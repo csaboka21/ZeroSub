@@ -60,6 +60,16 @@ enum class AppPage {
     ImuLevel          = 25,
     /* Serves the home folder to a browser: browse, download, upload. */
     WebFiles          = 26,
+    /* The Units tool's menu and pages: M5Stack units on the Grove port. */
+    UnitsMenu         = 27,
+    /* Scans I2C and names the units that answer. */
+    UnitScan          = 28,
+    /* Temperature, humidity and pressure from an ENV unit. */
+    UnitEnv           = 29,
+    /* Shows what a UART unit sends, with a GPS summary for NMEA. */
+    UnitUart          = 30,
+    /* Watches or drives the two Grove signal pins. */
+    UnitGpio          = 31,
 };
 
 /* Where a Read RAW session stands. */
@@ -78,11 +88,12 @@ enum class MainMenuItem {
     Infrared,
     Nfc,
     Imu,
+    Units,
     WebFiles,
     DarkMode,
 };
 
-constexpr std::size_t kMainMenuItemCount = 6;
+constexpr std::size_t kMainMenuItemCount = 7;
 
 /* Rows of the Sub-GHz menu, in display order. */
 enum class SubGhzMenuItem {
@@ -129,6 +140,16 @@ enum class ImuMenuItem {
 };
 
 constexpr std::size_t kImuMenuItemCount = 3;
+
+/* Rows of the Units menu, in display order. */
+enum class UnitsMenuItem {
+    Scan = 0,
+    Env,
+    Uart,
+    Gpio,
+};
+
+constexpr std::size_t kUnitsMenuItemCount = 4;
 constexpr std::size_t kFrequencyCount = 17;
 /* Must match the number of receive presets the radio driver offers. */
 constexpr std::size_t kPresetCount = 4;
@@ -157,6 +178,7 @@ public:
     NfcMenuItem selected_nfc_menu_item() const;
     RfidMenuItem selected_rfid_menu_item() const;
     ImuMenuItem selected_imu_menu_item() const;
+    UnitsMenuItem selected_units_menu_item() const;
 
     /* Receive carrier, chosen from a fixed list of common Sub-GHz channels. */
     std::uint32_t frequency_hz() const;
@@ -184,6 +206,7 @@ private:
     std::size_t nfc_menu_index_ = 0;
     std::size_t rfid_menu_index_ = 0;
     std::size_t imu_menu_index_ = 0;
+    std::size_t units_menu_index_ = 0;
     std::size_t frequency_index_ = 10;
     std::size_t preset_index_ = 1;
     std::size_t raw_threshold_index_ = 4;

@@ -50,6 +50,11 @@ struct ApplicationConfig {
     /* The BMI270 / BMM150 IMU. An empty bus searches every /dev/i2c-* node. */
     bool imu_enabled = true;
     std::string imu_i2c_device;
+    /* The Grove port, for the Units tool. A negative switch GPIO leaves the switch alone. */
+    std::string units_gpio_chip = "/dev/gpiochip0";
+    int units_switch_gpio = 4;
+    std::string units_i2c_device;
+    std::string units_uart_device = "/dev/serial0";
     /* First TCP port the Web Files server tries; the next nine, then any free port. */
     std::uint16_t web_port = 8080;
 };

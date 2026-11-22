@@ -91,6 +91,16 @@ const char* BaseModel::page_title() const {
             return "Level";
         case AppPage::WebFiles:
             return "Web Files";
+        case AppPage::UnitsMenu:
+            return "Units";
+        case AppPage::UnitScan:
+            return "I2C Scan";
+        case AppPage::UnitEnv:
+            return "ENV Sensor";
+        case AppPage::UnitUart:
+            return "UART Monitor";
+        case AppPage::UnitGpio:
+            return "GPIO Pins";
         case AppPage::Menu:
             break;
     }
@@ -131,6 +141,8 @@ std::size_t BaseModel::menu_item_count() const {
             return kRfidMenuItemCount;
         case AppPage::ImuMenu:
             return kImuMenuItemCount;
+        case AppPage::UnitsMenu:
+            return kUnitsMenuItemCount;
         default:
             return 0;
     }
@@ -148,6 +160,8 @@ std::size_t BaseModel::menu_selection() const {
             return rfid_menu_index_;
         case AppPage::ImuMenu:
             return imu_menu_index_;
+        case AppPage::UnitsMenu:
+            return units_menu_index_;
         default:
             return main_menu_index_;
     }
@@ -173,6 +187,9 @@ void BaseModel::step_menu_selection(bool forward) {
     }
     else if (current_page_ == AppPage::ImuMenu) {
         selection = &imu_menu_index_;
+    }
+    else if (current_page_ == AppPage::UnitsMenu) {
+        selection = &units_menu_index_;
     }
     std::size_t& index = *selection;
     index = (index + (forward ? 1 : count - 1)) % count;
@@ -200,6 +217,10 @@ RfidMenuItem BaseModel::selected_rfid_menu_item() const {
 
 ImuMenuItem BaseModel::selected_imu_menu_item() const {
     return static_cast<ImuMenuItem>(imu_menu_index_);
+}
+
+UnitsMenuItem BaseModel::selected_units_menu_item() const {
+    return static_cast<UnitsMenuItem>(units_menu_index_);
 }
 
 std::uint32_t BaseModel::frequency_hz() const {

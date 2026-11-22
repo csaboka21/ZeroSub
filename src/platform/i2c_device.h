@@ -41,6 +41,10 @@ public:
     bool write(uint8_t reg, const uint8_t* data, std::size_t length);
     bool write_byte(uint8_t reg, uint8_t value);
 
+    /* Plain transfers with no register byte, for command-style chips (SHT3x, SHT4x) and probing. */
+    bool read_raw(uint8_t* data, std::size_t length);
+    bool write_raw(const uint8_t* data, std::size_t length);
+
 private:
     Device(int fd, std::string bus, uint8_t address);
 

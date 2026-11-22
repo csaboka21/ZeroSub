@@ -96,6 +96,8 @@ BaseViewModel::BaseViewModel()
       rfid_saved_selection_subject_(0),
       imu_revision_subject_(0),
       imu_message_subject_(""),
+      units_revision_subject_(0),
+      units_message_subject_(""),
       web_revision_subject_(0) {
     publish_raw_threshold();
     analyzer_sweep_.fill(kRssiFloorDbm);
@@ -127,6 +129,12 @@ BaseViewModel::~BaseViewModel() {
         imu_timer_ = nullptr;
     }
     imu_worker_.reset();
+    if (units_timer_) {
+        lv_timer_delete(units_timer_);
+        units_timer_ = nullptr;
+    }
+    /* Puts the Grove switch and pins back. */
+    units_worker_.reset();
     if (web_timer_) {
         lv_timer_delete(web_timer_);
         web_timer_ = nullptr;
@@ -281,6 +289,7 @@ void BaseViewModel::show_page(model::AppPage page) {
     sync_nfc_activity();
     sync_rfid_activity();
     sync_imu_activity();
+    sync_units_activity();
     sync_web_activity();
 }
 
@@ -311,6 +320,13 @@ void BaseViewModel::show_menu() {
         case model::AppPage::ImuCompass:
         case model::AppPage::ImuLevel:
             show_page(model::AppPage::ImuMenu);
+            return;
+        case model::AppPage::UnitsMenu:
+        case model::AppPage::UnitScan:
+        case model::AppPage::UnitEnv:
+        case model::AppPage::UnitUart:
+        case model::AppPage::UnitGpio:
+            show_page(model::AppPage::UnitsMenu);
             return;
         case model::AppPage::Info:
             if (info_source_ == InfoSource::IrLearned || info_source_ == InfoSource::IrButton) {
@@ -369,7 +385,8 @@ void BaseViewModel::go_back() {
         model_.current_page() == model::AppPage::InfraredMenu ||
         model_.current_page() == model::AppPage::NfcMenu ||
         model_.current_page() == model::AppPage::RfidMenu ||
-        model_.current_page() == model::AppPage::ImuMenu) {
+        model_.current_page() == model::AppPage::ImuMenu ||
+        model_.current_page() == model::AppPage::UnitsMenu) {
         show_page(model::AppPage::Menu);
         return;
     }
@@ -437,6 +454,9 @@ void BaseViewModel::menu_activate() {
             case model::MainMenuItem::Imu:
                 show_page(model::AppPage::ImuMenu);
                 break;
+            case model::MainMenuItem::Units:
+                show_page(model::AppPage::UnitsMenu);
+                break;
             case model::MainMenuItem::WebFiles:
                 show_page(model::AppPage::WebFiles);
                 break;
@@ -501,6 +521,23 @@ void BaseViewModel::menu_activate() {
                 break;
             case model::ImuMenuItem::Level:
                 show_page(model::AppPage::ImuLevel);
+                break;
+        }
+        return;
+    }
+    if (model_.current_page() == model::AppPage::UnitsMenu) {
+        switch (model_.selected_units_menu_item()) {
+            case model::UnitsMenuItem::Scan:
+                show_page(model::AppPage::UnitScan);
+                break;
+            case model::UnitsMenuItem::Env:
+                show_page(model::AppPage::UnitEnv);
+                break;
+            case model::UnitsMenuItem::Uart:
+                show_page(model::AppPage::UnitUart);
+                break;
+            case model::UnitsMenuItem::Gpio:
+                show_page(model::AppPage::UnitGpio);
                 break;
         }
         return;
@@ -748,6 +785,12 @@ BaseViewModel::RadioMode BaseViewModel::wanted_radio_mode() const {
         case model::AppPage::ImuMotion:
         case model::AppPage::ImuCompass:
         case model::AppPage::ImuLevel:
+        /* Nor do the Units pages, which use the Grove port. */
+        case model::AppPage::UnitsMenu:
+        case model::AppPage::UnitScan:
+        case model::AppPage::UnitEnv:
+        case model::AppPage::UnitUart:
+        case model::AppPage::UnitGpio:
         /* Nor does Web Files. */
         case model::AppPage::WebFiles:
             break;

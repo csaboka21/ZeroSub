@@ -18,6 +18,7 @@
 #include "read_screen.h"
 #include "saved_screen.h"
 #include "signal_meter_screen.h"
+#include "units_screen.h"
 #include "web_screen.h"
 
 namespace app {
@@ -109,6 +110,12 @@ void ScreenManager::show_page(model::AppPage page) {
         case model::AppPage::ImuLevel:
             next_screen = std::make_unique<screen::ImuScreen>(view_model_, assets_, page);
             break;
+        case model::AppPage::UnitScan:
+        case model::AppPage::UnitEnv:
+        case model::AppPage::UnitUart:
+        case model::AppPage::UnitGpio:
+            next_screen = std::make_unique<screen::UnitsScreen>(view_model_, assets_, page);
+            break;
         case model::AppPage::WebFiles:
             next_screen = std::make_unique<screen::WebScreen>(view_model_, assets_);
             break;
@@ -118,6 +125,7 @@ void ScreenManager::show_page(model::AppPage page) {
         case model::AppPage::NfcMenu:
         case model::AppPage::RfidMenu:
         case model::AppPage::ImuMenu:
+        case model::AppPage::UnitsMenu:
             next_screen = std::make_unique<screen::MenuScreen>(view_model_, assets_, page);
             break;
     }

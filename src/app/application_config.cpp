@@ -185,6 +185,21 @@ bool load_application_config(const std::string& path,
         else if (section == "imu" && key == "i2c_device") {
             config.imu_i2c_device = trim(line.substr(separator + 1));
         }
+        else if (section == "units" && key == "gpio_chip") {
+            config.units_gpio_chip = trim(line.substr(separator + 1));
+        }
+        else if (section == "units" && key == "i2c_device") {
+            config.units_i2c_device = trim(line.substr(separator + 1));
+        }
+        else if (section == "units" && key == "uart_device") {
+            config.units_uart_device = trim(line.substr(separator + 1));
+        }
+        else if (section == "units" && key == "switch_gpio") {
+            if (!parse_gpio(line.substr(separator + 1), config.units_switch_gpio)) {
+                error = "invalid switch_gpio value at line " + std::to_string(line_number);
+                return false;
+            }
+        }
         else if (section == "rfid" && key == "carrier_uart") {
             config.rfid_carrier_uart = trim(line.substr(separator + 1));
         }

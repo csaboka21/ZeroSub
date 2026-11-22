@@ -109,7 +109,8 @@ bool OutputLine::set_value(bool active, std::string& error) {
 
 std::unique_ptr<InputLine> InputLine::request(const std::string& chip_path,
                                               unsigned int line_offset,
-                                              std::string& error) {
+                                              std::string& error,
+                                              Bias bias) {
     error.clear();
     const int chip_fd = ::open(chip_path.c_str(), O_RDWR | O_CLOEXEC);
     if (chip_fd < 0) {
@@ -123,6 +124,19 @@ std::unique_ptr<InputLine> InputLine::request(const std::string& chip_path,
     request.num_lines = 1;
     std::snprintf(request.consumer, sizeof(request.consumer), "zerosub");
     request.config.flags = GPIO_V2_LINE_FLAG_INPUT;
+    switch (bias) {
+        case Bias::PullUp:
+            request.config.flags |= GPIO_V2_LINE_FLAG_BIAS_PULL_UP;
+            break;
+        case Bias::PullDown:
+            request.config.flags |= GPIO_V2_LINE_FLAG_BIAS_PULL_DOWN;
+            break;
+        case Bias::Off:
+            request.config.flags |= GPIO_V2_LINE_FLAG_BIAS_DISABLED;
+            break;
+        case Bias::AsIs:
+            break;
+    }
 
     const int result = ::ioctl(chip_fd, GPIO_V2_GET_LINE_IOCTL, &request);
     if (result < 0) {
@@ -318,7 +332,7 @@ bool OutputLine::set_value(bool, std::string& error) {
     return false;
 }
 
-std::unique_ptr<InputLine> InputLine::request(const std::string&, unsigned int, std::string& error) {
+std::unique_ptr<InputLine> InputLine::request(const std::string&, unsigned int, std::string& error, Bias) {
     error = "GPIO is only available on the device";
     return nullptr;
 }
