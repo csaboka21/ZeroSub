@@ -78,6 +78,8 @@ void KeyDecoder::reset() {
     frame_.clear();
     in_frame_ = false;
     stream_decoders_.reset();
+    tpms_decoder_.reset();
+    weather_decoder_.reset();
     candidates_ = {};
     now_us_ = 0;
 }
@@ -108,6 +110,22 @@ bool KeyDecoder::feed(int32_t duration_us, DecodedKey& key) {
     for (std::size_t index = 0; index < found; ++index) {
         if (confirm(stream_keys[index])) {
             key = stream_keys[index];
+            confirmed = true;
+        }
+    }
+
+    DecodedKey tpms_key;
+    if (tpms_decoder_.feed(high, length, tpms_key)) {
+        key = tpms_key;
+        confirmed = true;
+    }
+
+    std::array<DecodedKey, WeatherDecoder::kMaxKeysPerPulse> weather_keys;
+    const std::size_t weather_found = weather_decoder_.feed(high, length, weather_keys);
+    for (std::size_t index = 0; index < weather_found; ++index) {
+        const bool single_frame = std::strcmp(weather_keys[index].protocol, "Oregon3") == 0;
+        if (single_frame || confirm(weather_keys[index])) {
+            key = weather_keys[index];
             confirmed = true;
         }
     }

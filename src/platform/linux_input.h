@@ -19,6 +19,12 @@ using GlobalKeyListener = bool (*)(uint32_t key,
                                    void* user_data);
 /* Receives key presses the global listener declined. Returns true if it handled the key. */
 using PageKeyListener = bool (*)(uint32_t key, void* user_data);
+/*
+ * While set, every key press goes here and nowhere else: a typed character
+ * (Shift and Caps Lock applied, US layout), LV_KEY_ENTER, LV_KEY_BACKSPACE
+ * or LV_KEY_ESC. For text fields such as a password.
+ */
+using TextInputListener = void (*)(uint32_t key, void* user_data);
 
 void init_key_input(lv_display_t* display);
 void attach_key_router(lv_indev_t* indev);
@@ -31,6 +37,8 @@ void set_global_key_listener(GlobalKeyListener listener, void* user_data);
 void clear_global_key_listener(GlobalKeyListener listener, void* user_data);
 void set_page_key_listener(PageKeyListener listener, void* user_data);
 void clear_page_key_listener(PageKeyListener listener, void* user_data);
+void set_text_input_listener(TextInputListener listener, void* user_data);
+void clear_text_input_listener(TextInputListener listener, void* user_data);
 const char* describe_key(uint32_t key);
 
 } // namespace platform

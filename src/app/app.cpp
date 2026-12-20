@@ -332,6 +332,10 @@ int Application::run() {
     grove_config.uart_device = config.units_uart_device;
     view_model.configure_units(grove_config);
     view_model.configure_web(config.web_port);
+    platform::CameraConfig camera_config;
+    camera_config.enabled = config.camera_enabled;
+    camera_config.rotation = config.camera_rotation;
+    view_model.configure_qr(camera_config);
     LOG_INFO("cc1101 spi device: {}",
              radio_config.spi_device.empty() ? "(not configured)" : radio_config.spi_device);
 

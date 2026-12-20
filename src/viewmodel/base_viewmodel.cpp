@@ -98,7 +98,9 @@ BaseViewModel::BaseViewModel()
       imu_message_subject_(""),
       units_revision_subject_(0),
       units_message_subject_(""),
-      web_revision_subject_(0) {
+      web_revision_subject_(0),
+      qr_revision_subject_(0),
+      qr_message_subject_("") {
     publish_raw_threshold();
     analyzer_sweep_.fill(kRssiFloorDbm);
     analyzer_channels_.fill(kRssiFloorDbm);
@@ -135,6 +137,12 @@ BaseViewModel::~BaseViewModel() {
     }
     /* Puts the Grove switch and pins back. */
     units_worker_.reset();
+    if (qr_timer_) {
+        lv_timer_delete(qr_timer_);
+        qr_timer_ = nullptr;
+    }
+    /* Closes the camera. */
+    qr_worker_.reset();
     if (web_timer_) {
         lv_timer_delete(web_timer_);
         web_timer_ = nullptr;
@@ -291,6 +299,7 @@ void BaseViewModel::show_page(model::AppPage page) {
     sync_imu_activity();
     sync_units_activity();
     sync_web_activity();
+    sync_qr_activity();
 }
 
 void BaseViewModel::show_menu() {
@@ -393,8 +402,8 @@ void BaseViewModel::go_back() {
     if (model_.current_page() == model::AppPage::Menu) {
         return;
     }
-    /* Web Files hangs off the main menu directly; leaving it stops the server. */
-    if (model_.current_page() == model::AppPage::WebFiles) {
+    /* Web Files and the QR Scanner hang off the main menu directly; leaving stops their worker. */
+    if (model_.current_page() == model::AppPage::WebFiles || model_.current_page() == model::AppPage::QrScanner) {
         show_page(model::AppPage::Menu);
         return;
     }
@@ -456,6 +465,9 @@ void BaseViewModel::menu_activate() {
                 break;
             case model::MainMenuItem::Units:
                 show_page(model::AppPage::UnitsMenu);
+                break;
+            case model::MainMenuItem::QrScanner:
+                show_page(model::AppPage::QrScanner);
                 break;
             case model::MainMenuItem::WebFiles:
                 show_page(model::AppPage::WebFiles);
@@ -791,8 +803,9 @@ BaseViewModel::RadioMode BaseViewModel::wanted_radio_mode() const {
         case model::AppPage::UnitEnv:
         case model::AppPage::UnitUart:
         case model::AppPage::UnitGpio:
-        /* Nor does Web Files. */
+        /* Nor do Web Files and the QR Scanner. */
         case model::AppPage::WebFiles:
+        case model::AppPage::QrScanner:
             break;
     }
     return RadioMode::Off;

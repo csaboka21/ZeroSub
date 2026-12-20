@@ -84,6 +84,12 @@ struct PwmSpec {
     uint32_t total_min;
     uint32_t total_max;
     uint32_t report_bits;
+    /*
+     * Low bits dropped from the received bits to make the key: bits every frame
+     * carries (Hollarm's two closing zeros, KeyFinder's four-pulse tail). The
+     * check still sees the bits as received.
+     */
+    uint32_t key_shift;
 };
 
 namespace {
@@ -117,58 +123,115 @@ bool honeywell_valid(uint64_t data) {
     return (data & 1U) == (ones & 1U);
 }
 
+bool hollarm_valid(uint64_t data) {
+    /* Two closing zeros, then the low byte is the sum of the four bytes above it. */
+    const uint64_t key = data >> 2;
+    uint8_t sum = 0;
+    for (int shift = 8; shift <= 32; shift += 8) {
+        sum = static_cast<uint8_t>(sum + static_cast<uint8_t>(key >> shift));
+    }
+    return (data & 0x3U) == 0 && static_cast<uint8_t>(key) == sum;
+}
+
+bool keyfinder_valid(uint64_t data) {
+    /* The 24-bit key is followed by four short pulses, read as four 1 bits. */
+    return (data & 0xFU) == 0xFU;
+}
+
+bool x10_valid(uint64_t data) {
+    /* The second and fourth bytes are the first and third inverted. */
+    return (((data >> 24) ^ (data >> 16)) & 0xFFU) == 0xFFU && (((data >> 8) ^ data) & 0xFFU) == 0xFFU;
+}
+
 /* clang-format off */
 constexpr PwmSpec kPwmSpecs[] = {
     /* name, bits, gap, start high, start low, high first, zero, one, loose, end, end min, check */
     {"Holtek", 40, {11880, 19080}, {330, 530}, kNone, false,
-     {430, 100}, {870, 200}, {870, 200}, {430, 100}, false, PwmEnd::LowAfterBits, 4400, holtek_valid, 0, 0, 0},
+     {430, 100}, {870, 200}, {870, 200}, {430, 100}, false, PwmEnd::LowAfterBits, 4400, holtek_valid, 0, 0, 0, 0},
     {"GateTX", 24, {11750, 21150}, {400, 1000}, kNone, false,
-     {350, 100}, {700, 300}, {700, 300}, {350, 100}, false, PwmEnd::LowAfterBits, 3600, nullptr, 0, 0, 0},
+     {350, 100}, {700, 300}, {700, 300}, {350, 100}, false, PwmEnd::LowAfterBits, 3600, nullptr, 0, 0, 0, 0},
     {"SMC5326", 25, {4800, 12000}, kNone, kNone, true,
-     {300, 200}, {900, 600}, {900, 600}, {300, 200}, false, PwmEnd::LowAfterTrailingPulse, 1800, nullptr, 0, 0, 0},
+     {300, 200}, {900, 600}, {900, 600}, {300, 200}, false, PwmEnd::LowAfterTrailingPulse, 1800, nullptr, 0, 0, 0, 0},
     {"LinearDelta3", 8, {31400, 38600}, kNone, kNone, true,
-     {2000, 300}, {2000, 300}, {500, 150}, {3500, 450}, false, PwmEnd::LowCutsLastBit, 5000, nullptr, 0, 0, 0},
+     {2000, 300}, {2000, 300}, {500, 150}, {3500, 450}, false, PwmEnd::LowCutsLastBit, 5000, nullptr, 0, 0, 0, 0},
     {"Clemsa", 18, {15885, 23385}, kNone, kNone, true,
-     {385, 150}, {2695, 450}, {2695, 450}, {385, 150}, false, PwmEnd::LowCutsLastBit, 10000, nullptr, 0, 0, 0},
+     {385, 150}, {2695, 450}, {2695, 450}, {385, 150}, false, PwmEnd::LowCutsLastBit, 10000, nullptr, 0, 0, 0, 0},
     {"BETT", 18, {12710, 17210}, kNone, kNone, true,
-     {340, 150}, {2000, 450}, {2000, 450}, {340, 150}, true, PwmEnd::LowCutsLastBit, 10000, nullptr, 0, 0, 0},
+     {340, 150}, {2000, 450}, {2000, 450}, {340, 150}, true, PwmEnd::LowCutsLastBit, 10000, nullptr, 0, 0, 0, 0},
     {"Doitrand", 37, {20300, 29300}, {350, 1250}, kNone, false,
-     {400, 150}, {1100, 450}, {1100, 450}, {400, 150}, false, PwmEnd::LowAfterBits, 4150, nullptr, 0, 0, 0},
+     {400, 150}, {1100, 450}, {1100, 450}, {400, 150}, false, PwmEnd::LowAfterBits, 4150, nullptr, 0, 0, 0, 0},
     {"Dooya", 40, {6396, 11196}, {4158, 5358}, {1106, 1826}, true,
-     {366, 120}, {733, 240}, {733, 240}, {366, 120}, false, PwmEnd::LowCutsLastBit, 2932, nullptr, 0, 0, 0},
+     {366, 120}, {733, 240}, {733, 240}, {366, 120}, false, PwmEnd::LowCutsLastBit, 2932, nullptr, 0, 0, 0, 0},
     {"Phoenix_V2", 52, {22620, 28620}, {2162, 2962}, kNone, false,
-     {853, 300}, {427, 100}, {427, 100}, {853, 300}, false, PwmEnd::LowAfterBits, 4370, nullptr, 0, 0, 0},
+     {853, 300}, {427, 100}, {427, 100}, {853, 300}, false, PwmEnd::LowAfterBits, 4370, nullptr, 0, 0, 0, 0},
     {"Hormann HSM", 44, kNone, {7200, 16800}, {300, 700}, true,
-     {500, 200}, {1000, 200}, {1000, 200}, {500, 200}, false, PwmEnd::HighAfterBits, 2500, hormann_valid, 0, 0, 0},
+     {500, 200}, {1000, 200}, {1000, 200}, {500, 200}, false, PwmEnd::HighAfterBits, 2500, hormann_valid, 0, 0, 0, 0},
     {"Nero Sketch", 40, kNone, {1170, 1470}, {180, 480}, true,
-     {330, 150}, {660, 150}, {660, 150}, {330, 150}, false, PwmEnd::HighAfterBits, 850, nullptr, 0, 0, 0},
+     {330, 150}, {660, 150}, {660, 150}, {330, 150}, false, PwmEnd::HighAfterBits, 850, nullptr, 0, 0, 0, 0},
     {"Nero Radio", 56, kNone, {720, 880}, {120, 280}, true,
-     {200, 80}, {400, 80}, {400, 80}, {200, 80}, false, PwmEnd::LowCutsLastBit, 2160, nullptr, 0, 0, 0},
+     {200, 80}, {400, 80}, {400, 80}, {200, 80}, false, PwmEnd::LowCutsLastBit, 2160, nullptr, 0, 0, 0, 0},
     {"Magellan", 32, kNone, {900, 1500}, {200, 600}, true,
-     {400, 100}, {200, 100}, {200, 100}, {400, 100}, false, PwmEnd::LowAfterTrailingPulse, 1200, magellan_valid, 0, 0, 0},
+     {400, 100}, {200, 100}, {200, 100}, {400, 100}, false, PwmEnd::LowAfterTrailingPulse, 1200, magellan_valid, 0, 0, 0, 0},
     {"Honeywell", 48, {420, 540}, kNone, kNone, true,
-     {160, 60}, {320, 60}, {320, 60}, {160, 60}, false, PwmEnd::HighAfterBits, 420, honeywell_valid, 0, 0, 0},
+     {160, 60}, {320, 60}, {320, 60}, {160, 60}, false, PwmEnd::HighAfterBits, 420, honeywell_valid, 0, 0, 0, 0},
+
+    /*
+     * Fixed codes added from the Flipper Zero's Momentum firmware. Long pulses
+     * have wider windows than there, for the timing error of Linux edges.
+     */
+    /* The same coding as CAME 12 bit, which also lists these remotes; this name keeps the pulse length. */
+    {"Holtek_HT12X", 12, {4960, 12960}, {120, 520}, kNone, false,
+     {320, 200}, {640, 400}, {640, 400}, {320, 200}, false, PwmEnd::LowAfterBits, 3400, nullptr, 0, 0, 0, 0},
+    /* The silent gap swallows the first bit's low, so bits are read high first, by their high. */
+    {"Legrand", 18, {4800, 7800}, kNone, kNone, true,
+     {375, 150}, {1125, 450}, {1125, 450}, {375, 150}, true, PwmEnd::LowCutsLastBit, 4800, nullptr, 0, 0, 0, 0},
+    {"Elplast", 18, {10000, 15000}, kNone, kNone, true,
+     {230, 160}, {1550, 350}, {1550, 350}, {230, 160}, false, PwmEnd::LowCutsLastBit, 10000, nullptr, 0, 0, 0, 0},
+    /* The last bit's low is 500 us, then one 500 us pulse before the gap. */
+    {"Feron", 32, {3900, 5100}, kNone, kNone, true,
+     {350, 150}, {750, 250}, {750, 150}, {350, 200}, true, PwmEnd::LowAfterTrailingPulse, 3900, nullptr, 0, 0, 0, 0},
+    {"GangQi", 34, {1800, 3000}, kNone, kNone, true,
+     {500, 200}, {1200, 250}, {1200, 250}, {500, 200}, false, PwmEnd::LowCutsLastBit, 1800, nullptr, 0, 0, 0, 0},
+    {"Hollarm", 42, {2000, 2800}, kNone, kNone, true,
+     {200, 150}, {1000, 250}, {200, 150}, {1600, 250}, false, PwmEnd::LowCutsLastBit, 2000, hollarm_valid, 0, 0, 0, 2},
+    /* 24 bits, then three short pulse pairs and a short pulse: read as four 1 bits and dropped. */
+    {"KeyFinder", 28, {3250, 4750}, kNone, kNone, true,
+     {1200, 250}, {400, 150}, {400, 150}, {1200, 250}, true, PwmEnd::LowCutsLastBit, 3250, keyfinder_valid, 0, 0, 24, 4},
+    {"Marantec24", 24, {12800, 16800}, kNone, kNone, true,
+     {1600, 300}, {2400, 300}, {800, 250}, {3200, 300}, false, PwmEnd::LowCutsLastBit, 12000, nullptr, 0, 0, 0, 0},
+    {"Mastercode", 36, {13830, 18330}, kNone, kNone, true,
+     {1072, 200}, {2145, 1200}, {2145, 1200}, {1072, 200}, false, PwmEnd::LowCutsLastBit, 13000, nullptr, 0, 0, 0, 0},
+    {"Nord ICE", 33, {5850, 9150}, kNone, kNone, true,
+     {300, 150}, {800, 200}, {800, 200}, {300, 150}, false, PwmEnd::LowCutsLastBit, 5000, nullptr, 0, 0, 0, 0},
+    {"Treadmill37", 37, {5200, 6800}, kNone, kNone, true,
+     {300, 150}, {900, 200}, {900, 200}, {300, 150}, false, PwmEnd::LowCutsLastBit, 5000, nullptr, 0, 0, 0, 0},
+    {"Allstar Firefly", 18, {26000, 34000}, kNone, kNone, true,
+     {600, 300}, {4000, 500}, {4000, 500}, {600, 300}, false, PwmEnd::LowCutsLastBit, 20000, nullptr, 0, 0, 0, 0},
+    {"Dickert_MAHS", 36, {33000, 47000}, {250, 550}, kNone, false,
+     {400, 150}, {800, 150}, {800, 150}, {400, 150}, false, PwmEnd::LowAfterBits, 10000, nullptr, 0, 0, 0, 0},
+    {"X10", 32, kNone, {8500, 10500}, {4000, 5500}, true,
+     {600, 200}, {600, 200}, {600, 200}, {1800, 400}, false, PwmEnd::LowAfterTrailingPulse, 5000, x10_valid, 0, 0, 0, 0},
 
     /*
      * Rolling codes. These are recognised so they can be shown and kept from
      * being sent; nothing here can produce the next code.
      */
     {"KeeLoq", 64, kNone, {260, 540}, {2600, 5400}, true,
-     {800, 280}, {400, 140}, {400, 140}, {800, 280}, false, PwmEnd::LowAfterTrailingPulse, 940, nullptr, 64, 66, 64},
+     {800, 280}, {400, 140}, {400, 140}, {800, 280}, false, PwmEnd::LowAfterTrailingPulse, 940, nullptr, 64, 66, 64, 0},
     {"Alutech AT-4N", 64, kNone, {260, 540}, {2600, 5400}, true,
-     {800, 280}, {400, 140}, {400, 140}, {800, 280}, false, PwmEnd::LowCutsLastBit, 940, nullptr, 72, 72, 72},
+     {800, 280}, {400, 140}, {400, 140}, {800, 280}, false, PwmEnd::LowCutsLastBit, 940, nullptr, 72, 72, 72, 0},
     {"Star Line", 64, kNone, {760, 1240}, {760, 1240}, true,
-     {250, 120}, {250, 120}, {500, 120}, {500, 120}, false, PwmEnd::HighAfterBits, 620, nullptr, 0, 0, 0},
+     {250, 120}, {250, 120}, {500, 120}, {500, 120}, false, PwmEnd::HighAfterBits, 620, nullptr, 0, 0, 0, 0},
     {"Nice FloR-S", 52, {7600, 30400}, {600, 2400}, {600, 2400}, true,
-     {500, 300}, {1000, 300}, {1000, 300}, {500, 300}, false, PwmEnd::HighAfterBits, 1200, nullptr, 0, 0, 0},
+     {500, 300}, {1000, 300}, {1000, 300}, {500, 300}, false, PwmEnd::HighAfterBits, 1200, nullptr, 0, 0, 0, 0},
     {"Nice FloR-S", 52, {7600, 30400}, {600, 2400}, {600, 2400}, true,
-     {500, 300}, {1000, 300}, {1000, 300}, {500, 300}, false, PwmEnd::HighAfterBits, 1200, nullptr, 72, 72, 72},
+     {500, 300}, {1000, 300}, {1000, 300}, {500, 300}, false, PwmEnd::HighAfterBits, 1200, nullptr, 72, 72, 72, 0},
     {"Faac SLH", 64, kNone, {890, 1490}, {890, 1490}, true,
-     {255, 100}, {595, 100}, {595, 100}, {255, 100}, false, PwmEnd::HighAfterBits, 865, nullptr, 0, 0, 0},
+     {255, 100}, {595, 100}, {595, 100}, {255, 100}, false, PwmEnd::HighAfterBits, 865, nullptr, 0, 0, 0, 0},
     {"KingGates Stylo4k", 53, {1920, 2480}, {520, 1080}, kNone, false,
-     {1100, 280}, {400, 140}, {400, 140}, {1100, 280}, false, PwmEnd::LowAfterBits, 3300, nullptr, 89, 89, 89},
+     {1100, 280}, {400, 140}, {400, 140}, {1100, 280}, false, PwmEnd::LowAfterBits, 3300, nullptr, 89, 89, 89, 0},
     {"Scher-Khan", 64, kNone, {1350, 1650}, {1350, 1650}, true,
-     {750, 150}, {750, 150}, {1100, 150}, {1100, 150}, false, PwmEnd::HighAfterBits, 1400, nullptr, 35, 64, 0},
+     {750, 150}, {750, 150}, {1100, 150}, {1100, 150}, false, PwmEnd::HighAfterBits, 1400, nullptr, 35, 64, 0, 0},
 };
 /* clang-format on */
 
@@ -395,7 +458,7 @@ bool StreamDecoders::pwm_step(const PwmSpec& spec,
         }
         key.protocol = spec.name;
         key.bits = spec.report_bits != 0 ? spec.report_bits : state.count;
-        key.key = state.data;
+        key.key = state.data >> spec.key_shift;
         /* Only frames that are always longer than the key carry meaningful extra bits. */
         const bool long_frame = total_min > spec.bits;
         key.extra = long_frame ? state.extra : 0;
@@ -503,8 +566,13 @@ bool StreamDecoders::pwm_step(const PwmSpec& spec,
                 return false;
             }
             add_bit(bit);
-            state.short_total += std::min(state.first, length);
-            ++state.short_count;
+            /* The pulse length is measured from short halves only (a bit may have two long ones). */
+            const Pulse& short_pulse =
+                spec.zero_first.nominal < spec.zero_second.nominal ? spec.zero_first : spec.zero_second;
+            if (short_pulse.fits(std::min(state.first, length))) {
+                state.short_total += std::min(state.first, length);
+                ++state.short_count;
+            }
             state.step = PwmBitFirst;
             return false;
         }

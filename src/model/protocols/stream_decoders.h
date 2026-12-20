@@ -62,7 +62,7 @@ public:
     std::size_t feed(bool high, uint32_t length_us, std::array<DecodedKey, kMaxKeysPerPulse>& keys);
 
 private:
-    static constexpr std::size_t kMaxPwm = 24;
+    static constexpr std::size_t kMaxPwm = 40;
 
     struct PwmState {
         uint8_t step{0};

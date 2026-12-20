@@ -284,6 +284,110 @@ bool encode_key(const std::string& protocol,
         return true;
     }
 
+    /* Fixed codes from the Momentum firmware, sent as its encoders send them. */
+    if (protocol == "Holtek_HT12X" && bits == 12) {
+        const uint32_t te = te_us != 0 ? te_us : 320;
+        low_first_frames(train, bits, key, te * 36, te, {te * 2, te, te, te * 2}, kDefaultRepeats);
+        return true;
+    }
+    if (protocol == "Legrand" && bits == 18) {
+        /* The silent gap runs straight into the first bit's low. */
+        const uint32_t te = te_us != 0 ? te_us : 375;
+        for (int repeat = 0; repeat < kDefaultRepeats; ++repeat) {
+            train.low(te * 16);
+            for (uint32_t index = bits; index > 0; --index) {
+                const bool bit = bit_at(key, index - 1);
+                train.low(bit ? te : te * 3);
+                train.high(bit ? te * 3 : te);
+            }
+        }
+        train.low(te * 16);
+        return true;
+    }
+    if (protocol == "Elplast" && bits == 18) {
+        for (int repeat = 0; repeat < kDefaultRepeats; ++repeat) {
+            high_first_bits(train, bits, key, {1550, 230, 230, 1550}, 1550 * 8, 1550 * 8);
+        }
+        return true;
+    }
+    if (protocol == "Feron" && bits == 32) {
+        for (int repeat = 0; repeat < kDefaultRepeats; ++repeat) {
+            high_first_bits(train, bits, key, {750, 350, 350, 750}, 500, 500);
+            train.high(500);
+            train.low(750 * 6);
+        }
+        return true;
+    }
+    if (protocol == "GangQi" && bits == 34) {
+        for (int repeat = 0; repeat < kDefaultRepeats; ++repeat) {
+            high_first_bits(train, bits, key, {1200, 500, 500, 1200}, 500 * 4 + 200, 500 * 4 + 200);
+        }
+        return true;
+    }
+    if (protocol == "Hollarm" && bits == 42) {
+        /* The key is stored without the two zeros that close every frame. */
+        for (int repeat = 0; repeat < kDefaultRepeats; ++repeat) {
+            high_first_bits(train, bits, key << 2, {200, 1600, 200, 1000}, 200 * 12, 200 * 12);
+        }
+        return true;
+    }
+    if (protocol == "KeyFinder" && bits == 24) {
+        for (int repeat = 0; repeat < kDefaultRepeats; ++repeat) {
+            high_first_bits(train, bits, key, {400, 1200, 1200, 400}, 0, 0);
+            for (int pair = 0; pair < 3; ++pair) {
+                train.high(400);
+                train.low(400);
+            }
+            train.high(400);
+            train.low(400 * 10);
+        }
+        return true;
+    }
+    if (protocol == "Marantec24" && bits == 24) {
+        for (int repeat = 0; repeat < kDefaultRepeats; ++repeat) {
+            high_first_bits(train, bits, key, {800, 3200, 1600, 2400}, 1600 * 9, 1600 * 9);
+        }
+        return true;
+    }
+    if (protocol == "Mastercode" && bits == 36) {
+        for (int repeat = 0; repeat < kDefaultRepeats; ++repeat) {
+            high_first_bits(train, bits, key, {2145, 1072, 1072, 2145}, 1072 * 14, 2145 + 1072 * 13);
+        }
+        return true;
+    }
+    if (protocol == "Nord ICE" && bits == 33) {
+        for (int repeat = 0; repeat < kDefaultRepeats; ++repeat) {
+            high_first_bits(train, bits, key, {800, 300, 300, 800}, 300 * 25, 300 * 25);
+        }
+        return true;
+    }
+    if (protocol == "Treadmill37" && bits == 37) {
+        for (int repeat = 0; repeat < kDefaultRepeats; ++repeat) {
+            high_first_bits(train, bits, key, {900, 300, 300, 900}, 300 * 20, 300 * 20);
+        }
+        return true;
+    }
+    if (protocol == "Allstar Firefly" && bits == 18) {
+        for (int repeat = 0; repeat < kDefaultRepeats; ++repeat) {
+            high_first_bits(train, bits, key, {4000, 600, 600, 4000}, 600 * 50 + 400, 600 * 50 + 400);
+        }
+        return true;
+    }
+    if (protocol == "Dickert_MAHS" && bits == 36) {
+        low_first_frames(train, bits, key, 400 * 112, 400, {800, 400, 400, 800}, kDefaultRepeats);
+        return true;
+    }
+    if (protocol == "X10" && bits == 32) {
+        for (int repeat = 0; repeat < kDefaultRepeats; ++repeat) {
+            train.high(600 * 16);
+            train.low(600 * 8);
+            high_first_bits(train, bits, key, {600, 1800, 600, 600}, 0, 0);
+            train.high(600);
+            train.low(600 * 72);
+        }
+        return true;
+    }
+
     if (protocol == "MegaCode" && bits == 24 && bit_at(key, 23)) {
         /*
          * One 1 ms pulse per bit, early (0) or late (1) in a 6 ms slot, so the

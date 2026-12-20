@@ -525,6 +525,21 @@ constexpr HelpPage kWebFilesHelp = {
     6,
 };
 
+constexpr HelpPage kQrScannerHelp = {
+    "QR SCANNER",
+    {{
+        {"", "Hold the code 10-30 cm from the camera"},
+        {"ENTER", "Freeze the picture / scan again"},
+        {"5", "Save the scan shown (zerosub/QR)"},
+        {"F / X", "Newer / older scans"},
+        {"0", "Clear the history"},
+        {"Z / ESC", "Back to the menu"},
+        {"", ""},
+        {"", ""},
+    }},
+    6,
+};
+
 const HelpPage& help_for(model::AppPage page, bool infrared_info) {
     switch (page) {
         case model::AppPage::SubGhzMenu:
@@ -575,6 +590,8 @@ const HelpPage& help_for(model::AppPage page, bool infrared_info) {
             return kUnitGpioHelp;
         case model::AppPage::WebFiles:
             return kWebFilesHelp;
+        case model::AppPage::QrScanner:
+            return kQrScannerHelp;
         case model::AppPage::AddManually:
             return kAddHelp;
         case model::AppPage::Read:

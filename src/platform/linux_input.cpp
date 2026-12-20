@@ -37,12 +37,18 @@ GlobalKeyListener global_key_listener = nullptr;
 void* global_key_listener_user_data = nullptr;
 PageKeyListener page_key_listener = nullptr;
 void* page_key_listener_user_data = nullptr;
+TextInputListener text_input_listener = nullptr;
+void* text_input_listener_user_data = nullptr;
 
 constexpr uint32_t kLongPressMs = 700;
 
 #if !USE_DESKTOP
 struct EvdevKeypad {
     int fd{-1};
+    /* For text input: the Shift keys held, and Caps Lock. */
+    bool left_shift{false};
+    bool right_shift{false};
+    bool caps_lock{false};
     lv_indev_state_t state{LV_INDEV_STATE_RELEASED};
     uint32_t key{0};
     bool router_event_pending{false};
@@ -182,6 +188,16 @@ void key_event_cb(lv_event_t* event) {
     const auto key = lv_indev_get_key(indev);
     const bool pressed = lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED;
 
+    /* A text field takes new presses; releases still reach the router so no key stays held. */
+    if (text_input_listener && pressed && !(last_key_pressed && last_key == key)) {
+        last_key = key;
+        last_key_pressed = true;
+        if (key == LV_KEY_ENTER || key == LV_KEY_BACKSPACE || key == LV_KEY_ESC || (key >= 32 && key <= 126)) {
+            text_input_listener(key, text_input_listener_user_data);
+        }
+        return;
+    }
+
     route_key_state(key, pressed);
 }
 
@@ -232,6 +248,88 @@ uint32_t map_evdev_key(uint16_t code) {
     }
 }
 
+/* A key as typed text on a US layout; 0 when it types nothing. */
+uint32_t map_evdev_text(uint16_t code, bool shift) {
+    struct TextKey {
+        uint16_t code;
+        char plain;
+        char shifted;
+    };
+    static constexpr TextKey kKeys[] = {
+        {KEY_1, '1', '!'},  {KEY_2, '2', '@'},  {KEY_3, '3', '#'},  {KEY_4, '4', '$'},
+        {KEY_5, '5', '%'},  {KEY_6, '6', '^'},  {KEY_7, '7', '&'},  {KEY_8, '8', '*'},
+        {KEY_9, '9', '('},  {KEY_0, '0', ')'},  {KEY_MINUS, '-', '_'}, {KEY_EQUAL, '=', '+'},
+        {KEY_LEFTBRACE, '[', '{'}, {KEY_RIGHTBRACE, ']', '}'}, {KEY_SEMICOLON, ';', ':'},
+        {KEY_APOSTROPHE, '\'', '"'}, {KEY_GRAVE, '`', '~'}, {KEY_BACKSLASH, '\\', '|'},
+        {KEY_COMMA, ',', '<'}, {KEY_DOT, '.', '>'}, {KEY_SLASH, '/', '?'}, {KEY_SPACE, ' ', ' '},
+        {KEY_Q, 'q', 'Q'},  {KEY_W, 'w', 'W'},  {KEY_E, 'e', 'E'},  {KEY_R, 'r', 'R'},
+        {KEY_T, 't', 'T'},  {KEY_Y, 'y', 'Y'},  {KEY_U, 'u', 'U'},  {KEY_I, 'i', 'I'},
+        {KEY_O, 'o', 'O'},  {KEY_P, 'p', 'P'},  {KEY_A, 'a', 'A'},  {KEY_S, 's', 'S'},
+        {KEY_D, 'd', 'D'},  {KEY_F, 'f', 'F'},  {KEY_G, 'g', 'G'},  {KEY_H, 'h', 'H'},
+        {KEY_J, 'j', 'J'},  {KEY_K, 'k', 'K'},  {KEY_L, 'l', 'L'},  {KEY_Z, 'z', 'Z'},
+        {KEY_X, 'x', 'X'},  {KEY_C, 'c', 'C'},  {KEY_V, 'v', 'V'},  {KEY_B, 'b', 'B'},
+        {KEY_N, 'n', 'N'},  {KEY_M, 'm', 'M'},
+    };
+    for (const auto& key : kKeys) {
+        if (key.code == code) {
+            return static_cast<uint8_t>(shift ? key.shifted : key.plain);
+        }
+    }
+    return 0;
+}
+
+bool is_letter_key(uint16_t code) {
+    return (code >= KEY_Q && code <= KEY_P) || (code >= KEY_A && code <= KEY_L) || (code >= KEY_Z && code <= KEY_M);
+}
+
+/* Text input: tracks Shift / Caps Lock and hands presses to the text listener. Returns true if it took the event. */
+bool evdev_text_input(EvdevKeypad& keypad, const input_event& input) {
+    switch (input.code) {
+        case KEY_LEFTSHIFT:
+            keypad.left_shift = input.value != 0;
+            return text_input_listener != nullptr;
+        case KEY_RIGHTSHIFT:
+            keypad.right_shift = input.value != 0;
+            return text_input_listener != nullptr;
+        case KEY_CAPSLOCK:
+            if (input.value == 1) {
+                keypad.caps_lock = !keypad.caps_lock;
+            }
+            return text_input_listener != nullptr;
+        default:
+            break;
+    }
+    /* Releases go on to the router, so a key held when the field opened is not left pressed. */
+    if (!text_input_listener || input.value == 0) {
+        return false;
+    }
+    uint32_t key = 0;
+    switch (input.code) {
+        case KEY_ENTER:
+        case KEY_KPENTER:
+            key = input.value == 1 ? LV_KEY_ENTER : 0;
+            break;
+        case KEY_BACKSPACE:
+            key = LV_KEY_BACKSPACE;
+            break;
+        case KEY_ESC:
+            key = input.value == 1 ? LV_KEY_ESC : 0;
+            break;
+        default: {
+            if (input.value != 1) {
+                break;
+            }
+            const bool shift = keypad.left_shift || keypad.right_shift;
+            key = map_evdev_text(input.code, is_letter_key(input.code) ? shift != keypad.caps_lock : shift);
+            break;
+        }
+    }
+    if (key) {
+        text_input_listener(key, text_input_listener_user_data);
+    }
+    return true;
+}
+
 bool has_nav_keys(int fd) {
     unsigned long key_bits[(KEY_MAX / (sizeof(unsigned long) * 8)) + 1] = {};
     if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits) < 0) {
@@ -259,6 +357,9 @@ void evdev_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
     input_event input{};
     while (read(keypad->fd, &input, sizeof(input)) == sizeof(input)) {
         if (input.type != EV_KEY) {
+            continue;
+        }
+        if (evdev_text_input(*keypad, input)) {
             continue;
         }
 
@@ -438,6 +539,18 @@ void clear_page_key_listener(PageKeyListener listener, void* user_data) {
     if (page_key_listener == listener && page_key_listener_user_data == user_data) {
         page_key_listener = nullptr;
         page_key_listener_user_data = nullptr;
+    }
+}
+
+void set_text_input_listener(TextInputListener listener, void* user_data) {
+    text_input_listener = listener;
+    text_input_listener_user_data = user_data;
+}
+
+void clear_text_input_listener(TextInputListener listener, void* user_data) {
+    if (text_input_listener == listener && text_input_listener_user_data == user_data) {
+        text_input_listener = nullptr;
+        text_input_listener_user_data = nullptr;
     }
 }
 

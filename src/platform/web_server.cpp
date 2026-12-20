@@ -5,6 +5,7 @@
 #include "web_server.h"
 
 #include "capture_store.h"
+#include "sudo_auth.h"
 #include "web_page.h"
 
 /* A handful of threads is plenty for one person with a browser. */
@@ -366,7 +367,8 @@ std::string read_install_log_tail() {
 /*
  * Starts `apt-get install` on a local .deb, as root: directly when ZeroSub
  * runs as root, otherwise through
- * `sudo -n`, which fails rather than asking for a password.
+ * `sudo -n`, which fails rather than asking for a password. In a sandbox
+ * (no_new_privs) sudo cannot work, so the install is refused up front.
  */
 bool start_install(const fs::path& deb, std::string& error) {
 #if defined(_WIN32)
@@ -384,8 +386,10 @@ bool start_install(const fs::path& deb, std::string& error) {
     }
 
     std::vector<std::string> args;
-    if (::geteuid() != 0) {
-        args = {"/usr/bin/sudo", "-n"};
+    std::string root_error;
+    if (!platform::sudo_auth::root_command_prefix(args, root_error)) {
+        error = "Cannot install: " + root_error;
+        return false;
     }
     const std::vector<std::string> apt = {
         "/usr/bin/apt-get", "install", "-y", "--reinstall", "--allow-downgrades", "--no-install-recommends",

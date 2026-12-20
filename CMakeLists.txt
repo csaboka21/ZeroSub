@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(zerosub VERSION 0.18.19 LANGUAGES C CXX)
+project(zerosub VERSION 0.18.35 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +27,8 @@ set(APP_DRM_DEVICE "/dev/dri/card0" CACHE STRING "Linux DRM device path used whe
 set(APP_DRM_CONNECTOR_ID "-1" CACHE STRING "DRM connector id used when APP_USE_DRM=ON; -1 auto-selects")
 set(APP_USE_DRM OFF CACHE BOOL "Enable LVGL Linux DRM/KMS backend for embedded Linux builds")
 set(CM0_ALLOW_FETCH_DEPS ON CACHE BOOL "Allow downloading missing CM0 BSP/dependencies during cross builds")
+set(APP_ENABLE_CAMERA ON CACHE BOOL "Build the QR Scanner's camera support (libcamera + zxing-cpp) on device builds")
+set(APP_CAMERA_LIBCAMERA_08 ON CACHE BOOL "Also build a camera plug-in for libcamera 0.8 (Debian 13 based systems such as Gh0st OS)")
 # Export compile commands
 # Used for IDE IntelliSense
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Export compile_commands.json" FORCE)
@@ -346,6 +348,83 @@ else()
         )
     endif()
 
+    # libcamera: the CSI camera behind the QR Scanner page. The BSP has its
+    # headers and libraries but no pkg-config file. Its headers sit either in
+    # usr/include/libcamera/libcamera (upstream) or usr/include/libcamera (BSP).
+    set(APP_HAS_CAMERA OFF)
+    if(APP_ENABLE_CAMERA)
+        cm0_find_header(LIBCAMERA_INCLUDE_DIR libcamera/camera_manager.h
+            "${CM0_SYSROOT}/usr/include/libcamera"
+            "${CM0_SYSROOT}/usr/include"
+        )
+        cm0_find_library(LIBCAMERA_LIBRARY camera libcamera.so.0.7)
+        cm0_find_library(LIBCAMERA_BASE_LIBRARY camera-base libcamera-base.so.0.7)
+        if(LIBCAMERA_INCLUDE_DIR AND LIBCAMERA_LIBRARY AND LIBCAMERA_BASE_LIBRARY)
+            cm0_add_imported_library(CM0::CameraBase "${LIBCAMERA_BASE_LIBRARY}" "${LIBCAMERA_INCLUDE_DIR}")
+            cm0_add_imported_library(CM0::Camera "${LIBCAMERA_LIBRARY}" "${LIBCAMERA_INCLUDE_DIR}")
+            set_target_properties(CM0::Camera PROPERTIES INTERFACE_LINK_LIBRARIES CM0::CameraBase)
+            set(APP_HAS_CAMERA ON)
+            message(STATUS "CM0 camera support enabled (libcamera: ${LIBCAMERA_LIBRARY})")
+        else()
+            message(WARNING "libcamera 0.7 not found in the BSP sysroot; no camera plug-in for M5's stock OS")
+        endif()
+
+        # libcamera 0.8, for systems newer than the BSP (Gh0st OS, Debian 13).
+        # libcamera has no stable ABI, so a second plug-in is built against
+        # Raspberry Pi's own 0.8 packages, pinned by hash. Only the headers
+        # and the two libraries are used; the rest stays on the device.
+        if(APP_CAMERA_LIBCAMERA_08)
+            set(_lc08_version "0.8.0+rpt20261104-1")
+            set(_lc08_base "https://archive.raspberrypi.com/debian/pool/main/libc/libcamera")
+            set(_lc08_dir "${CMAKE_SOURCE_DIR}/.cache/libcamera-0.8")
+            set(_lc08_root "${_lc08_dir}/root")
+            set(_lc08_debs
+                "libcamera0.8|102493a126767d59ae6c475da1fa78b5a1445a9cd0bd731de6b563b0620d2183"
+                "libcamera-dev|ecd13e4a5c8b87a6db5b51c4450de67435dfbd214880615072dd7bc274a790ce"
+            )
+            if(NOT EXISTS "${_lc08_root}/.complete-${_lc08_version}" AND CM0_ALLOW_FETCH_DEPS)
+                message(STATUS "Fetching libcamera ${_lc08_version} for the 0.8 camera plug-in")
+                file(REMOVE_RECURSE "${_lc08_root}")
+                foreach(_entry IN LISTS _lc08_debs)
+                    string(REPLACE "|" ";" _entry "${_entry}")
+                    list(GET _entry 0 _name)
+                    list(GET _entry 1 _hash)
+                    set(_deb "${_lc08_dir}/${_name}_${_lc08_version}_arm64.deb")
+                    file(DOWNLOAD "${_lc08_base}/${_name}_${_lc08_version}_arm64.deb" "${_deb}"
+                        EXPECTED_HASH SHA256=${_hash} STATUS _status)
+                    list(GET _status 0 _code)
+                    if(NOT _code EQUAL 0)
+                        file(REMOVE "${_deb}")
+                        message(WARNING "Could not download ${_name}: ${_status}")
+                        break()
+                    endif()
+                    # A .deb is an ar archive holding data.tar.*.
+                    set(_unpack "${_lc08_dir}/${_name}")
+                    file(REMOVE_RECURSE "${_unpack}")
+                    file(ARCHIVE_EXTRACT INPUT "${_deb}" DESTINATION "${_unpack}")
+                    file(GLOB _data "${_unpack}/data.tar.*")
+                    file(ARCHIVE_EXTRACT INPUT "${_data}" DESTINATION "${_lc08_root}")
+                    file(REMOVE_RECURSE "${_unpack}")
+                endforeach()
+                if(EXISTS "${_lc08_root}/usr/include/libcamera/libcamera/camera_manager.h")
+                    file(TOUCH "${_lc08_root}/.complete-${_lc08_version}")
+                endif()
+            endif()
+            set(_lc08_lib "${_lc08_root}/usr/lib/aarch64-linux-gnu")
+            if(EXISTS "${_lc08_root}/.complete-${_lc08_version}"
+                    AND EXISTS "${_lc08_lib}/libcamera.so.0.8"
+                    AND EXISTS "${_lc08_lib}/libcamera-base.so.0.8")
+                cm0_add_imported_library(CM0::CameraBase08 "${_lc08_lib}/libcamera-base.so.0.8" "${_lc08_root}/usr/include/libcamera")
+                cm0_add_imported_library(CM0::Camera08 "${_lc08_lib}/libcamera.so.0.8" "${_lc08_root}/usr/include/libcamera")
+                set_target_properties(CM0::Camera08 PROPERTIES INTERFACE_LINK_LIBRARIES CM0::CameraBase08)
+                set(APP_HAS_CAMERA ON)
+                message(STATUS "CM0 camera support for libcamera 0.8 enabled")
+            else()
+                message(WARNING "libcamera 0.8 unavailable; no camera plug-in for Debian 13 based systems")
+            endif()
+        endif()
+    endif()
+
     set_target_properties(CM0::PNG PROPERTIES INTERFACE_LINK_LIBRARIES ZLIB::ZLIB)
     set_target_properties(CM0::Freetype PROPERTIES INTERFACE_LINK_LIBRARIES "CM0::PNG;ZLIB::ZLIB")
 
@@ -415,6 +494,34 @@ else()
 
 endif()
 
+# zxing-cpp - barcode and QR decoder for the QR Scanner page. Readers only;
+# device builds with a camera only.
+if(NOT USE_DESKTOP AND APP_HAS_CAMERA)
+    set(ZXING_READERS ON CACHE BOOL "" FORCE)
+    set(ZXING_WRITERS OFF CACHE STRING "" FORCE)
+    set(ZXING_C_API OFF CACHE BOOL "" FORCE)
+    set(ZXING_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(ZXING_BLACKBOX_TESTS OFF CACHE BOOL "" FORCE)
+    set(ZXING_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+    set(ZXING_PYTHON_MODULE OFF CACHE BOOL "" FORCE)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        zxing
+        GIT_REPOSITORY https://github.com/zxing-cpp/zxing-cpp.git
+        GIT_TAG        v2.3.0
+        GIT_SHALLOW    TRUE
+        EXCLUDE_FROM_ALL
+    )
+    FetchContent_MakeAvailable(zxing)
+    if(TARGET ZXing)
+        target_include_directories(ZXing SYSTEM BEFORE PRIVATE ${CM0_MULTIARCH_INCLUDE_DIRS})
+    else()
+        message(FATAL_ERROR "zxing-cpp did not provide the ZXing target")
+    endif()
+else()
+    set(APP_HAS_CAMERA OFF)
+endif()
+
 
 
 # ====================================================
@@ -457,6 +564,64 @@ target_link_libraries(${PROJECT_NAME}_platform
         lvgl
         ${PROJECT_NAME}_model
 )
+
+# The QR Scanner's camera and decoder; without them camera_capture.cpp and
+# qr_decoder.cpp build as stubs that report no camera.
+#
+# libcamera is NOT linked into the app: it pulls in EGL, GLES, lttng-ust,
+# libpisp and more, and one of them missing would stop the app from starting.
+# It lives in plug-ins, one per libcamera version (libcamera has no stable
+# ABI): libzerosub-camera-0.7.so for M5's stock OS, libzerosub-camera-0.8.so
+# for Debian 13 based systems such as Gh0st OS. The app dlopens whichever
+# loads when the QR Scanner page opens.
+set(APP_CAMERA_MODULE_DIR "lib/${PROJECT_NAME}")
+target_compile_definitions(${PROJECT_NAME}_platform
+    PRIVATE
+        APP_HAS_CAMERA=$<BOOL:${APP_HAS_CAMERA}>
+        APP_CAMERA_MODULE_DIR="/usr/${APP_CAMERA_MODULE_DIR}"
+)
+set(APP_CAMERA_MODULES)
+function(app_add_camera_module version libcamera_target cxx_standard)
+    set(target ${PROJECT_NAME}_camera_${version})
+    string(REPLACE "_" "." dotted "${version}")
+    add_library(${target} MODULE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/camera_module/libcamera_backend.cpp"
+    )
+    set_target_properties(${target} PROPERTIES
+        OUTPUT_NAME "${PROJECT_NAME}-camera-${dotted}"
+        PREFIX "lib"
+        CXX_STANDARD ${cxx_standard}
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON
+    )
+    target_include_directories(${target}
+        PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/platform"
+    )
+    target_include_directories(${target} SYSTEM PRIVATE ${CM0_MULTIARCH_INCLUDE_DIRS})
+    target_link_libraries(${target}
+        PRIVATE
+            ${libcamera_target}
+            ${PTHREAD_LIBRARY}
+    )
+    set(APP_CAMERA_MODULES ${APP_CAMERA_MODULES} ${target} PARENT_SCOPE)
+endfunction()
+if(APP_HAS_CAMERA)
+    target_link_libraries(${PROJECT_NAME}_platform
+        PRIVATE
+            ZXing
+            ${CMAKE_DL_LIBS}
+    )
+    if(TARGET CM0::Camera)
+        app_add_camera_module(0_7 CM0::Camera 17)
+    endif()
+    if(TARGET CM0::Camera08)
+        # libcamera 0.8's headers use std::span. Its own dependencies (newer
+        # than the BSP's) are on the device, not here: leave them unresolved.
+        app_add_camera_module(0_8 CM0::Camera08 20)
+        target_link_options(${PROJECT_NAME}_camera_0_8 PRIVATE "LINKER:--allow-shlib-undefined")
+    endif()
+endif()
 
 # ====================================================
 # Model sources
@@ -658,6 +823,11 @@ target_link_libraries(${PROJECT_NAME}
         ${PROJECT_NAME}_view
         ${PROJECT_NAME}_viewmodel
 )
+
+# The camera plug-ins are loaded at run time, not linked; build them with the app.
+if(APP_CAMERA_MODULES)
+    add_dependencies(${PROJECT_NAME} ${APP_CAMERA_MODULES})
+endif()
 
 # Package deb
 include(cmake/cm0-package.cmake)

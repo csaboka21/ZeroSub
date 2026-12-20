@@ -9,6 +9,7 @@
 #include "add_manually_screen.h"
 #include "frequency_analyzer_screen.h"
 #include "imu_screen.h"
+#include "qr_screen.h"
 #include "info_screen.h"
 #include "infrared_screen.h"
 #include "menu_screen.h"
@@ -118,6 +119,9 @@ void ScreenManager::show_page(model::AppPage page) {
             break;
         case model::AppPage::WebFiles:
             next_screen = std::make_unique<screen::WebScreen>(view_model_, assets_);
+            break;
+        case model::AppPage::QrScanner:
+            next_screen = std::make_unique<screen::QrScreen>(view_model_, assets_);
             break;
         case model::AppPage::Menu:
         case model::AppPage::SubGhzMenu:

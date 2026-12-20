@@ -91,6 +91,8 @@ const char* BaseModel::page_title() const {
             return "Level";
         case AppPage::WebFiles:
             return "Web Files";
+        case AppPage::QrScanner:
+            return "QR Scanner";
         case AppPage::UnitsMenu:
             return "Units";
         case AppPage::UnitScan:

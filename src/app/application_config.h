@@ -55,6 +55,9 @@ struct ApplicationConfig {
     int units_switch_gpio = 4;
     std::string units_i2c_device;
     std::string units_uart_device = "/dev/serial0";
+    /* The camera behind the QR Scanner. Rotation is 0 or 180 degrees. */
+    bool camera_enabled = true;
+    unsigned int camera_rotation = 180; /* The CardputerZero's sensor reads upside down. */
     /* First TCP port the Web Files server tries; the next nine, then any free port. */
     std::uint16_t web_port = 8080;
 };

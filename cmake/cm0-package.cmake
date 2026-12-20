@@ -12,7 +12,7 @@ set(APP_DEBIAN_ARCHITECTURE "arm64" CACHE STRING "Debian package architecture")
 # Deliberately a placeholder: the store rejects packages whose Maintainer is
 # still a template/M5Stack identity, so set your own name and email here.
 set(APP_MAINTAINER "Csaboka <csaboka21@users.noreply.github.com>" CACHE STRING "Debian package maintainer")
-set(APP_PACKAGE_DESCRIPTION "Sub-GHz, infrared, NFC and motion sensor tool for the CardputerZero and Cap CC1101" CACHE STRING "Debian package summary")
+set(APP_PACKAGE_DESCRIPTION "Pocket Sub-GHz, infrared, NFC, sensor, Grove unit and QR code toolkit for the CardputerZero and Cap CC1101, Flipper compatible" CACHE STRING "Debian package summary")
 set(APP_INSTALL_SYSTEMD_SERVICE OFF CACHE BOOL "Install a systemd service file for embedded deployments")
 # The store rejects services that run as root, so the service needs a real user.
 set(APP_SERVICE_USER "pi" CACHE STRING "User the optional systemd service runs as (must not be root)")
@@ -49,6 +49,13 @@ endif()
 install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
+# The camera plug-ins, one per libcamera version, loaded by the QR Scanner
+# (see APP_CAMERA_MODULE_DIR).
+if(APP_CAMERA_MODULES)
+    install(TARGETS ${APP_CAMERA_MODULES}
+        LIBRARY DESTINATION "${APP_CAMERA_MODULE_DIR}"
+    )
+endif()
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/config/zerosub.conf"
     DESTINATION "/etc"
@@ -89,6 +96,13 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/LICENSE.txt"
     DESTINATION "${CMAKE_INSTALL_DOCDIR}"
     RENAME "third-party-assets-license.txt"
 )
+# zxing-cpp (Apache-2.0) is linked into the binary when the QR Scanner has a camera.
+if(APP_HAS_CAMERA AND zxing_SOURCE_DIR AND EXISTS "${zxing_SOURCE_DIR}/LICENSE")
+    install(FILES "${zxing_SOURCE_DIR}/LICENSE"
+        DESTINATION "${CMAKE_INSTALL_DOCDIR}"
+        RENAME "zxing-cpp-license.txt"
+    )
+endif()
 
 set(CPACK_GENERATOR "DEB")
 set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")

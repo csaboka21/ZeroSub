@@ -70,6 +70,8 @@ enum class AppPage {
     UnitUart          = 30,
     /* Watches or drives the two Grove signal pins. */
     UnitGpio          = 31,
+    /* Reads QR codes and barcodes with the camera. */
+    QrScanner         = 32,
 };
 
 /* Where a Read RAW session stands. */
@@ -89,11 +91,12 @@ enum class MainMenuItem {
     Nfc,
     Imu,
     Units,
+    QrScanner,
     WebFiles,
     DarkMode,
 };
 
-constexpr std::size_t kMainMenuItemCount = 7;
+constexpr std::size_t kMainMenuItemCount = 8;
 
 /* Rows of the Sub-GHz menu, in display order. */
 enum class SubGhzMenuItem {

@@ -182,6 +182,20 @@ bool load_application_config(const std::string& path,
             }
             config.web_port = static_cast<std::uint16_t>(std::stoi(value));
         }
+        else if (section == "camera" && key == "enabled") {
+            if (!parse_bool(line.substr(separator + 1), config.camera_enabled)) {
+                error = "invalid enabled value at line " + std::to_string(line_number);
+                return false;
+            }
+        }
+        else if (section == "camera" && key == "rotation") {
+            const auto value = trim(line.substr(separator + 1));
+            if (value != "0" && value != "180") {
+                error = "invalid rotation value at line " + std::to_string(line_number) + " (0 or 180)";
+                return false;
+            }
+            config.camera_rotation = value == "180" ? 180U : 0U;
+        }
         else if (section == "imu" && key == "i2c_device") {
             config.imu_i2c_device = trim(line.substr(separator + 1));
         }

@@ -25,6 +25,7 @@ constexpr std::array<const char*, model::kMainMenuItemCount> kMainTitles = {
     "NFC",
     "IMU",
     "Units",
+    "QR Scanner",
     "Web Files",
     "Dark mode",
 };

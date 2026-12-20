@@ -5,7 +5,10 @@
 #include "nfc_screen.h"
 
 #include "asset_manager.h"
+#include "linux_input.h"
 #include "page_keys.h"
+
+#include <algorithm>
 
 namespace screen {
 namespace {
@@ -13,6 +16,9 @@ namespace {
 constexpr int32_t kSideMargin = 8;
 constexpr int32_t kListY = 4;
 constexpr int32_t kTextWidth = view::kScreenWidth - 2 * kSideMargin;
+constexpr std::size_t kMaxPasswordLength = 128;
+/* The field shows this many dots at most; a longer password scrolls. */
+constexpr std::size_t kShownDots = 28;
 
 const char* empty_text(model::AppPage page) {
     switch (page) {
@@ -34,7 +40,15 @@ NfcScreen::NfcScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& as
     init();
 }
 
+NfcScreen::~NfcScreen() {
+    platform::clear_text_input_listener(text_input_cb, this);
+    wipe_password();
+}
+
 std::vector<view::widgets::NavHint> NfcScreen::nav_hints() const {
+    if (password_shown_) {
+        return {{"ENTER", "OK"}, {"DEL", "Erase"}, {"ESC", "Cancel"}};
+    }
     switch (page_) {
         case model::AppPage::NfcSaved:
             return {{"ESC", "Back"},
@@ -146,6 +160,8 @@ void NfcScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_text_font(info_label_, small_font, 0);
     lv_obj_align(info_label_, LV_ALIGN_TOP_LEFT, kSideMargin, 94);
 
+    build_password_dialog(content, bold_font, small_font);
+
     /* All observers are bound to the info label and fire once on registration. */
     for (auto* subject : {view_model().nfc_revision_subject(),
                           view_model().nfc_selection_subject(),
@@ -187,6 +203,130 @@ void NfcScreen::refresh() {
 
     lv_label_set_text(info_label_, lv_subject_get_string(view_model().nfc_message_subject()));
     lv_obj_set_style_text_color(info_label_, colors.text_disabled, 0);
+
+    lv_obj_set_style_bg_color(password_panel_, colors.surface, 0);
+    lv_obj_set_style_text_color(password_panel_, colors.text, 0);
+    lv_obj_set_style_border_color(password_field_, colors.primary, 0);
+    lv_obj_set_style_bg_color(password_field_, colors.background, 0);
+    lv_label_set_text(password_status_, view_model().nfc_list_summary(page_).c_str());
+    lv_obj_set_style_text_color(password_status_, colors.warning, 0);
+    show_password_dialog(view_model().nfc_password_wanted() && page_ != model::AppPage::NfcSaved);
+}
+
+void NfcScreen::build_password_dialog(lv_obj_t* content, const lv_font_t* bold_font, const lv_font_t* small_font) {
+    password_panel_ = lv_obj_create(content);
+    lv_obj_remove_style_all(password_panel_);
+    lv_obj_set_size(password_panel_, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_opa(password_panel_, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(password_panel_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(password_panel_, LV_OBJ_FLAG_HIDDEN);
+
+    auto* title = lv_label_create(password_panel_);
+    lv_label_set_text(title, "sudo password");
+    lv_obj_set_style_text_font(title, bold_font, 0);
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, kSideMargin, 4);
+
+    auto* text = lv_label_create(password_panel_);
+    lv_label_set_long_mode(text, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(text, kTextWidth);
+    lv_obj_set_style_text_font(text, small_font, 0);
+    lv_label_set_text(text,
+                      "Loading the NFC SPI overlay needs root. ZeroSub also adds it "
+                      "to config.txt, so this is asked only once.");
+    lv_obj_align(text, LV_ALIGN_TOP_LEFT, kSideMargin, 22);
+
+    /* Why it is asked: first time, or the password was wrong. */
+    password_status_ = lv_label_create(password_panel_);
+    lv_label_set_long_mode(password_status_, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(password_status_, kTextWidth);
+    lv_obj_set_style_text_font(password_status_, small_font, 0);
+    lv_obj_align(password_status_, LV_ALIGN_BOTTOM_LEFT, kSideMargin, -28);
+
+    password_field_ = lv_obj_create(password_panel_);
+    lv_obj_remove_style_all(password_field_);
+    lv_obj_set_size(password_field_, kTextWidth, 20);
+    lv_obj_set_style_border_width(password_field_, 1, 0);
+    lv_obj_set_style_radius(password_field_, 3, 0);
+    lv_obj_set_style_bg_opa(password_field_, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(password_field_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_align(password_field_, LV_ALIGN_BOTTOM_LEFT, kSideMargin, -4);
+
+    password_text_ = lv_label_create(password_field_);
+    lv_obj_set_style_text_font(password_text_, bold_font, 0);
+    lv_obj_align(password_text_, LV_ALIGN_LEFT_MID, 5, 0);
+}
+
+void NfcScreen::show_password_dialog(bool show) {
+    if (!password_panel_ || show == password_shown_) {
+        return;
+    }
+    password_shown_ = show;
+    wipe_password();
+    if (show) {
+        lv_obj_move_foreground(password_panel_);
+        lv_obj_remove_flag(password_panel_, LV_OBJ_FLAG_HIDDEN);
+        render_password();
+        platform::set_text_input_listener(text_input_cb, this);
+    }
+    else {
+        platform::clear_text_input_listener(text_input_cb, this);
+        lv_obj_add_flag(password_panel_, LV_OBJ_FLAG_HIDDEN);
+    }
+    refresh_nav_hints();
+}
+
+void NfcScreen::render_password() {
+    /* One dot per character, then a cursor. */
+    std::string shown;
+    const std::size_t dots = std::min(password_.size(), kShownDots);
+    for (std::size_t index = 0; index < dots; ++index) {
+        shown += "*";
+    }
+    shown += "_";
+    lv_label_set_text(password_text_, shown.c_str());
+}
+
+void NfcScreen::wipe_password() {
+    std::fill(password_.begin(), password_.end(), '\0');
+    password_.clear();
+}
+
+void NfcScreen::on_text_key(uint32_t key) {
+    if (!password_shown_) {
+        return;
+    }
+    if (key == LV_KEY_ESC) {
+        wipe_password();
+        view_model().nfc_cancel_password();
+        return;
+    }
+    if (key == LV_KEY_ENTER) {
+        if (password_.empty()) {
+            return;
+        }
+        /* The view model hands it on and wipes it; the dialog closes on the next refresh. */
+        std::string password;
+        password.swap(password_);
+        view_model().nfc_submit_password(password);
+        return;
+    }
+    if (key == LV_KEY_BACKSPACE) {
+        if (!password_.empty()) {
+            password_.back() = '\0';
+            password_.pop_back();
+        }
+    }
+    else if (key >= 32 && key <= 126 && password_.size() < kMaxPasswordLength) {
+        password_.push_back(static_cast<char>(key));
+    }
+    render_password();
+}
+
+void NfcScreen::text_input_cb(uint32_t key, void* user_data) {
+    auto* screen = static_cast<NfcScreen*>(user_data);
+    if (screen) {
+        screen->on_text_key(key);
+    }
 }
 
 void NfcScreen::refresh_observer_cb(lv_observer_t* observer, lv_subject_t*) {

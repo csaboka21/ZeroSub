@@ -18,6 +18,7 @@ namespace screen {
 class NfcScreen : public BaseScreen {
 public:
     NfcScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& assets, model::AppPage page);
+    ~NfcScreen() override;
 
 private:
     void build_content(lv_obj_t* content) override;
@@ -27,6 +28,14 @@ private:
     void refresh();
     static void refresh_observer_cb(lv_observer_t* observer, lv_subject_t* subject);
 
+    /* The sudo password dialog, shown while the view model wants a password. */
+    void build_password_dialog(lv_obj_t* content, const lv_font_t* bold_font, const lv_font_t* small_font);
+    void show_password_dialog(bool show);
+    void render_password();
+    void wipe_password();
+    void on_text_key(uint32_t key);
+    static void text_input_cb(uint32_t key, void* user_data);
+
     const model::AppPage page_;
     /* Tag page: the open file is an amiibo, so R / O (new / original UID) apply. */
     const bool amiibo_;
@@ -34,6 +43,13 @@ private:
     lv_obj_t* empty_label_{nullptr};
     lv_obj_t* summary_label_{nullptr};
     lv_obj_t* info_label_{nullptr};
+
+    lv_obj_t* password_panel_{nullptr};
+    lv_obj_t* password_status_{nullptr};
+    lv_obj_t* password_field_{nullptr};
+    lv_obj_t* password_text_{nullptr};
+    bool password_shown_{false};
+    std::string password_;
 };
 
 } // namespace screen

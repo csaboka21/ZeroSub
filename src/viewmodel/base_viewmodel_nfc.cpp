@@ -11,6 +11,7 @@
 #include "nfc/amiibo.h"
 #include "nfc/ndef.h"
 #include "nfc_store.h"
+#include "sudo_auth.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -292,6 +293,8 @@ void BaseViewModel::nfc_touch() {
 void BaseViewModel::nfc_start(platform::NfcWorker::Job job, const model::NfcTag& source) {
     nfc_stop();
     nfc_job_ = job;
+    nfc_job_source_ = source;
+    nfc_password_wanted_ = false;
 
     if (nfc_config_.spi_device.empty()) {
         nfc_status_ = "Set [nfc] spi_device in zerosub.conf";
@@ -367,8 +370,35 @@ void BaseViewModel::poll_nfc() {
 
     if (!running) {
         /* The job has ended by itself; its last status line stays on the page. */
+        nfc_password_wanted_ = status.needs_password;
         nfc_stop();
     }
+    nfc_touch();
+}
+
+bool BaseViewModel::nfc_password_wanted() const {
+    return nfc_password_wanted_;
+}
+
+void BaseViewModel::nfc_submit_password(std::string& password) {
+    if (!nfc_password_wanted_) {
+        std::fill(password.begin(), password.end(), '\0');
+        password.clear();
+        return;
+    }
+    platform::sudo_auth::offer_password(password);
+    nfc_status_ = "Loading the SPI overlay";
+    nfc_start(nfc_job_, nfc_job_source_);
+    nfc_touch();
+}
+
+void BaseViewModel::nfc_cancel_password() {
+    if (!nfc_password_wanted_) {
+        return;
+    }
+    nfc_password_wanted_ = false;
+    platform::sudo_auth::forget_password();
+    nfc_status_ = "NFC needs the SPI overlay, which needs root";
     nfc_touch();
 }
 
@@ -381,6 +411,7 @@ void BaseViewModel::nfc_timer_cb(lv_timer_t* timer) {
 
 void BaseViewModel::sync_nfc_activity() {
     nfc_delete_armed_ = false;
+    nfc_password_wanted_ = false;
     switch (model_.current_page()) {
         case model::AppPage::NfcRead:
             nfc_read_again();

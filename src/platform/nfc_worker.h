@@ -53,6 +53,9 @@ public:
         std::string text;
         /* Read: the tag, once the phase is Done. */
         model::NfcTag tag;
+        /* Failed because loading the SPI overlay needs the user's sudo password
+           (see sudo_auth::offer_password); the text says whether one was wrong. */
+        bool needs_password{false};
     };
 
     /*

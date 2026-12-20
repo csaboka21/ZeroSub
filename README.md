@@ -9,7 +9,7 @@
 </div>
 
 <div align="center">
-  <p>A Sub-GHz radio, infrared remote, NFC and motion sensor tool for the CardputerZero and the M5Stack Cap CC1101, built with LVGL and CMake.</p>
+  <p>A Sub-GHz radio, infrared remote, NFC, motion sensor and QR code tool for the CardputerZero and the M5Stack Cap CC1101, built with LVGL and CMake.</p>
 </div>
 
 <p align="center" style="margin: 20px 0; display: flex; justify-content: center; flex-wrap: wrap; gap: 12px;">
@@ -42,11 +42,11 @@ In this example project, we used small MVVM-style structure around LVGL:
 
 Pages, modelled on the Flipper Zero Sub-GHz app's feature set:
 
-- **Main menu**: one row per tool, then settings. Today that is **Sub-GHz**, **Infrared**, **NFC**, **IMU**, **Units**, **Web Files** and the dark mode toggle; new tools get a row of their own here.
+- **Main menu**: one row per tool, then settings. Today that is **Sub-GHz**, **Infrared**, **NFC**, **IMU**, **Units**, **QR Scanner**, **Web Files** and the dark mode toggle; new tools get a row of their own here.
 - **Sub-GHz menu**: one row per Sub-GHz page, listed below.
 - **Frequency Analyzer**: sweeps 17 common Sub-GHz channels between 300 and 925 MHz, shows the strongest one and a level bar per channel.
 - **Signal Meter**: live RSSI on one frequency, with a selectable modulation preset.
-- **Read**: listens on one frequency and lists the remote keys it decodes. A decoded key can be saved as a Flipper-compatible `.sub` key file. Rolling codes are recognised and marked.
+- **Read**: listens on one frequency and lists the remote keys it decodes. A decoded key can be saved as a Flipper-compatible `.sub` key file. Rolling codes are recognised and marked, tyre pressure sensors (TPMS) are shown with their pressure and temperature, and weather station sensors with their temperature and humidity.
 - **Saved**: browses the capture library, folders included, describes the selected file, and can delete it.
 - **Add Manually**: creates a new fixed-code remote and saves it as a `.sub` key file.
 - **Signal Info**: summary of one key, recording or saved file, with Send, Save and Delete.
@@ -64,6 +64,7 @@ Pages, modelled on the Flipper Zero Sub-GHz app's feature set:
 - **Compass**: a heading dial from the BMM150, after a short calibration.
 - **Level**: a bubble level with pitch and roll, and a level point you can set.
 - **Units menu**: tests M5Stack units on the Grove port: **I2C Scan**, **ENV Sensor**, **UART Monitor** and **GPIO Pins**. See [Units](#units).
+- **QR Scanner**: reads QR codes, Data Matrix, Aztec, PDF417 and barcodes with the camera, with a live preview, and shows what they hold (URL, Wi-Fi, contact...). See [QR Scanner](#qr-scanner).
 - **Web Files**: serves the home folder to a browser on the same network while the page is open, behind a PIN shown on the device. See [Web Files](#web-files).
 - **125 kHz RFID menu**: Read, Saved, Add Manually and Key, for EM4100 keys on a home-made coil front-end.
   Hidden for now: the main menu has no row for it, though the code is still built. See [125 kHz RFID](#125-khz-rfid).
@@ -114,6 +115,8 @@ Pages, modelled on the Flipper Zero Sub-GHz app's feature set:
 - `src/model/protocols/key_decoder.*`, `stream_decoders.*`: fixed-code protocol decoders.
 - `src/model/protocols/key_encoder.*`: turns a key back into the pulse train to send.
 - `src/model/protocols/rolling_codes.*`: which protocols are rolling codes, and the check that keeps them from being sent.
+- `src/model/protocols/tpms.*`: the tyre pressure sensor (TPMS) decoder and the values read from its frames.
+- `src/model/protocols/weather.*`: the weather station sensor decoders and the values read from their frames.
 - `src/model/protocols/key_factory.*`: the remotes Add Manually can create, and how to make a valid key for each.
 - `src/model/transmit_policy.*`: the bands the app is allowed to transmit in.
 - `src/platform/ir_transceiver.*`: infrared receiver and transmitter on the kernel's LIRC devices.
@@ -135,6 +138,11 @@ Pages, modelled on the Flipper Zero Sub-GHz app's feature set:
 - `src/model/units/m5_units.*`: M5Stack unit names by I2C address, SHT3x / SHT4x / BMP280 / QMP6988 conversions, and the NMEA (GPS) parser.
 - `src/platform/grove_worker.*`: the Grove port's I2C/UART switch and the thread behind the four Units pages.
 - `src/viewmodel/base_viewmodel_units.cpp`, `src/view/screens/units_screen.*`: the Units tool's state and pages.
+- `src/model/qr/qr_content.*`: what a scanned code holds: URL, Wi-Fi, email, phone, SMS, location, contact, event or 2FA key, and its fields.
+- `src/platform/camera_capture.*`, `camera_backend.h`: loads the camera plug-in on first use and hands out frames.
+- `src/camera_module/libcamera_backend.cpp`: the camera plug-in, built once per libcamera version (`libzerosub-camera-0.7.so`, `libzerosub-camera-0.8.so`), the only code that links libcamera: the first camera, a YUV420 stream, the newest frame's luma plane.
+- `src/platform/qr_decoder.*`, `qr_worker.*`, `qr_store.*`: the zxing-cpp decoder, the thread that feeds it frames and shrinks the preview, and the `.txt` files scans are saved to.
+- `src/viewmodel/base_viewmodel_qr.cpp`, `src/view/screens/qr_screen.*`: the QR Scanner's history and page.
 - `src/model/rfid/em4100.*`: the EM4100 frame (header, row and column parity), its Manchester half-bits, and the decoder that turns reader pulses back into IDs.
 - `src/platform/rfid_store.*`: the key library and the Flipper `.rfid` file reader and writer.
 - `src/platform/rfid_emulator.*`: the real-time thread that plays a key on the coil front-end's GPIOs.
@@ -156,6 +164,8 @@ Common CMake cache options:
 | `APP_USE_DRM` | `OFF` | Use LVGL's Linux DRM/KMS backend instead of fbdev for embedded builds. |
 | `APP_DRM_DEVICE` | `/dev/dri/card0` | DRM device path used when `APP_USE_DRM=ON`. |
 | `APP_DRM_CONNECTOR_ID` | `-1` | DRM connector id used when `APP_USE_DRM=ON`; `-1` auto-selects. |
+| `APP_ENABLE_CAMERA` | `ON` | Device builds: build the QR Scanner's camera support (the BSP's libcamera 0.7, and zxing-cpp fetched from GitHub). Without it the page says there is no camera. |
+| `APP_CAMERA_LIBCAMERA_08` | `ON` | Device builds: also build a camera plug-in for libcamera 0.8 (Debian 13 based systems such as Gh0st OS), against Raspberry Pi's `libcamera0.8`/`libcamera-dev` packages, downloaded and checked by SHA-256 into `.cache/libcamera-0.8`. |
 
 Asset lookup order:
 
@@ -233,10 +243,15 @@ rule, because the CardputerZero AppStore does not accept files in `/etc/sudoers.
   `/usr/lib/tmpfiles.d/zerosub.conf`, which gives the file to the `gpio` group with mode 0664. It is
   applied at every boot, and by the package's postinst right after installation.
 
-Loading the NFC SPI overlay at run time and installing `.deb` files from Web Files still need root:
-the app does them directly when it runs as root, otherwise through `sudo -n`, which works only if the
-user may use sudo without a password (the default user on Raspberry Pi OS can). If it cannot, add the
-overlay to `config.txt` instead (see [NFC](#nfc)).
+Loading the NFC SPI overlay at run time and installing `.deb` files from Web Files still need root.
+The app does them directly when it runs as root, otherwise through `sudo -n`, which works only if the
+user may use sudo without a password (the default user on Raspberry Pi OS can). If it cannot, the NFC
+pages ask for the sudo password once (see [NFC](#nfc)).
+
+In a sandbox that blocks gaining privileges (`NoNewPrivs: 1` in `/proc/self/status`), sudo can never
+get root, so the app does not try: both actions report that ZeroSub runs in a sandbox. On Gh0st OS
+every app runs in such a sandbox; turn it off for ZeroSub in Settings > Apps > ZeroSub > Isolation (and
+the user still needs passwordless sudo), or put the NFC overlay in `config.txt`.
 
 The per-user config override is written under the home of the user running the app
 (`~/.config/zerosub/zerosub.conf`).
@@ -294,7 +309,7 @@ decoder in `src/model/protocols/key_decoder.*`.
 | --- | --- | --- |
 | Princeton | 24 | PT2262-style remotes and many generic 433 MHz sockets and doorbells |
 | Linear | 10 | |
-| CAME | 12, 18, 24, 25 | Holtek HT12X remotes send the same signal and are listed as CAME 12 bit |
+| CAME | 12, 18, 24, 25 | Holtek HT12X remotes use the same coding, so they can also be listed as CAME 12 bit |
 | Nice FLO | 12, 24 | |
 | Ansonic | 12 | |
 | Holtek | 40 | |
@@ -317,6 +332,20 @@ decoder in `src/model/protocols/key_decoder.*`.
 | Marantec | 49 | Manchester coded |
 | CAME TWEE | 54 | Manchester coded |
 | Power Smart | 64 | Manchester coded. Needs 225 us pulses timed to within 100 us |
+| Holtek_HT12X | 12 | Holtek HT12A/HT12E remotes. The measured pulse length is saved with the key |
+| Legrand | 18 | Legrand doorbells. The measured pulse length is saved with the key |
+| Elplast | 18 | Elplast, P-11B, 3BK and E.C.A gate remotes |
+| Allstar Firefly | 18 | Allstar and Firefly DIP-switch gate remotes |
+| KeyFinder | 24 | Key finder tags |
+| Marantec24 | 24 | Look-alike remotes sold as Marantec copies, not Marantec's own protocol (that is Marantec 49) |
+| Feron | 32 | Feron LED light remotes |
+| X10 | 32 | X10 home automation. The inverted check bytes are verified |
+| Nord ICE | 33 | |
+| GangQi | 34 | GangQi alarm remotes |
+| Mastercode | 36 | Clemsa Mastercode MV1/MV12 |
+| Dickert_MAHS | 36 | Dickert MAHS DIP-switch remotes |
+| Treadmill37 | 37 | QH-433 treadmill remotes |
+| Hollarm | 42 | Hollarm alarm remotes. Checksum verified |
 
 The names are the ones Flipper Zero uses in `.sub` files.
 
@@ -337,6 +366,11 @@ The names are the ones Flipper Zero uses in `.sub` files.
 - Most remotes of these types use OOK, so AM650 (the default) or AM270 is the right modulation.
 - Rolling-code remotes (most cars and newer garage doors) are recognised but not decoded further;
   see [Rolling codes](#rolling-codes).
+- The protocols from Holtek_HT12X down to Hollarm follow the decoders and encoders of the Flipper Zero's
+  Momentum firmware, with wider windows for the longer pulses. Each one decodes keys encoded by this
+  app, with 8% timing jitter, and the example keys given in those decoders' sources. None has been
+  tested against a real remote. Ditec GOL4 and iDo, also in that firmware, are rolling codes and are
+  not included.
 - Saved keys are named after the protocol and key, for example `Princeton_95D5D4.sub`, and use the
   Flipper Zero "SubGhz Key File" format.
 - Every protocol has been tested against synthetic signals built from its timing table, with at least
@@ -386,6 +420,86 @@ to send them.
   from them, alone and repeated, with up to 8% timing jitter. None has been tested against a real
   remote.
 
+### Tyre pressure sensors (TPMS)
+
+Read also decodes the sensors in car wheels. Each one sends a short burst every minute or so while the
+car is moving, and right after a pressure change; most also send when woken by a 125 kHz TPMS tool.
+
+| Protocol | Bit rate | Coding | Check | Values |
+| --- | --- | --- | --- | --- |
+| Toyota (PMV-C210) | ~9.6 kbit/s | Differential Manchester | CRC-8, pressure sent twice | ID, pressure, temperature |
+| PMV-107J (Toyota) | ~5 kbit/s | Differential Manchester | CRC-8, pressure sent twice | ID, pressure, temperature, battery |
+| Ford | ~9.6 kbit/s | Manchester | Sum | ID, pressure, temperature |
+| Citroen / Peugeot | ~9.6 kbit/s | Manchester | XOR | ID, pressure, temperature |
+| Renault | ~9.6 kbit/s | Manchester | CRC-8 | ID, pressure, temperature |
+| Hyundai / Kia (VDO) | ~9.6 kbit/s | Manchester | CRC-8 | ID, pressure, temperature |
+| Abarth 124 Spider | ~9.6 kbit/s | Manchester | XOR | ID, pressure, temperature |
+| Shenzhen EGQ Q85 | ~9.6 kbit/s | Manchester | XOR and CRC-16 | ID, pressure, temperature |
+
+- Use an FM preset (FM476, or FM238) on 433.92 MHz in Europe and Asia, or 315 MHz in North America.
+- In the Read list they are marked `[T]` with the model, the sensor ID and the pressure in bar.
+  Signal Info shows the pressure in kPa, bar and psi, the temperature and, where sent, the battery.
+- A frame carries its own CRC or checksum, so one frame is enough to list it. A sensor sends the same
+  frame several times in a burst; that raises the row's count.
+- `5` saves the frame as a key file for reference (protocol `TPMS <model>`; frames over 64 bits keep
+  their remaining bytes in a `Data` line). It cannot be sent, and the Flipper Zero does not read
+  these files as keys.
+- Both demodulator polarities are tried, so the radio's FSK sense does not matter.
+- Frame layouts follow the descriptions in the rtl_433 project. Schrader sensors are not decoded yet.
+- The bit periods here are 52 us (100 us for PMV-107J), much shorter than a remote's, and edges are
+  timed by Linux. Each protocol passes a synthetic test with up to 15 us of jitter (30 us for
+  PMV-107J), in both polarities, and 2 million noise pulses gave no readings. None has been tested
+  against a real sensor yet.
+
+### Weather sensors
+
+Read also decodes the outdoor sensors of home weather stations. Most send a reading every 30 to 60
+seconds on 433.92 MHz (some on 315 or 868 MHz), the same frame several times in a row. Use an AM
+preset (AM650, or AM270).
+
+| Protocol (as named on the Flipper Zero) | Sensors | Values |
+| --- | --- | --- |
+| Nexus-TH | Nexus, FreeTec NC-7345, inFactory NX-3980, Solight TE82S, TFA 30.3209 | Temperature, humidity |
+| Solight TE44 | Solight TE44/TE66, EMOS E0107T, Pearl NX-6876, TFA 30.3197 | Temperature |
+| Auriol HG06061 | Auriol HG06061A-DCF-TX | Temperature, humidity |
+| Auriol AHFL | Auriol AHFL 433B2 | Temperature, humidity |
+| ThermoPRO-TX4 | ThermoPro TX-4 | Temperature, humidity |
+| GT-WT02, GT-WT03 | Globaltronics GT-WT-02, GT-WT-03 | Temperature, humidity |
+| Acurite-606TX, Acurite-609TXC, Acurite-986 | Acurite 606TX, 609TXC, 986 (fridge/freezer) | Temperature (and humidity) |
+| Acurite 592TXR, Acurite 5n1 | Acurite tower sensor, 5-in-1 station | Temperature, humidity (and wind) |
+| Vauno-EN8822C | Vauno EN8822C-1, Esun T21 | Temperature, humidity |
+| Kedsum-TH | Kedsum | Temperature, humidity |
+| inFactory-TH | inFactory, nor-tec, DAY | Temperature, humidity |
+| Bresser-3CH | Bresser 3CH, Renkforce DM-7511 (both layouts) | Temperature, humidity |
+| TX141THBv2 | LaCrosse TX141TH-Bv2 | Temperature, humidity |
+| LaCrosse_TX | LaCrosse TX-3/TX-4/TX-6U/TX-7U, TFA 30.3120 | Temperature or humidity |
+| Ambient_Weather | Ambient Weather F007TH/F012TH, TFA 30.3208, SwitchDoc F016TH | Temperature, humidity |
+| TX8300 | Ambient Weather TX-8300, TFA 30.3211 | Temperature, humidity |
+| EMOS E601x | EMOS E6016 | Temperature, humidity |
+| Wendox W6726 | Wendox W6726 | Temperature |
+| Oregon2, Oregon3, Oregon-v1 | Oregon Scientific v2.1 (THGR122N, THR228N, RTHN129), v3 (THGR221), v1 | Temperature (and humidity) |
+
+- In the Read list they are marked `[W]` with the protocol, the channel, the temperature and the
+  humidity. A sensor's next reading updates its row. Signal Info shows the sensor ID, channel,
+  temperature in C and F, humidity, wind where sent, battery and the sensor's button.
+- A frame is listed once it has been received twice within half a second, which every sensor here
+  does in each burst (Oregon v3 frames are listed on the first one). Most frames carry a CRC or
+  checksum; the Nexus, Auriol HG06061, ThermoPRO, older Bresser and Oregon v2.1/v3 ones do not, and
+  are also checked for a sane layout.
+- `5` saves the frame as a key file for reference, with the protocol name the Flipper Zero uses (EMOS
+  E601x, TX8300 and Oregon3 frames are longer than 64 bits and keep the rest in a `Data` line). It
+  cannot be sent, and the Flipper Zero does not read these files: its weather station app writes its
+  own format.
+- Oregon v2.1 sensors of other models are listed with their model code, channel and ID only.
+- Timings, frame layouts and checks follow the Flipper Zero weather station decoders (Momentum
+  firmware), which implement the protocols documented by the rtl_433 project. A few layouts and
+  tolerances are corrected or widened: the Auriol HG06061 and EMOS E601x fields, Oregon v3's preamble
+  (one bit is lost to Manchester sync), and the longer pulses' windows, as edges are timed by Linux.
+- Each protocol passes a synthetic test with up to 8% timing jitter, the GT-WT02, GT-WT03, Vauno,
+  Auriol AHFL, Acurite-986 and inFactory example frames from the protocol descriptions decode to their
+  documented values, and 2 million noise pulses gave no readings. None has been tested against a real
+  sensor yet.
+
 ### Saved
 
 A file browser for the capture library (see the `[storage]` setting above). Copy your own `.sub` files
@@ -426,14 +540,18 @@ The page is a four-line form:
 - Changing the protocol starts a new random key, since a key made for one protocol means nothing in
   another.
 - Where a protocol fixes some bits (the Holtek header, the leading 1 of Marantec and MegaCode, the
-  fixed bits of Hormann HSM), those bits snap back when you edit them, so the key shown is always
-  valid.
+  fixed bits of Hormann HSM, the Hollarm checksum byte, the X10 inverted bytes, the Dickert MAHS
+  switch pairs that cannot be 10), those bits snap back when you edit them, so the key shown is
+  always valid.
 - Any frequency can be chosen and saved. If it is outside the EU transmit bands the page says so: the
   file can be used on another device, but this app will not send it.
 
 Protocols: Princeton 24, CAME 12 and 24, Nice FLO 12 and 24, Linear 10, LinearDelta3 8, GateTX 24,
 Holtek 40, Ansonic 12, SMC5326 25, Clemsa 18, BETT 18, Doitrand 37, Dooya 40, Phoenix_V2 52,
-Hormann HSM 44, Intertechno_V3 32, Marantec 49, MegaCode 24 and Cham_Code 9.
+Hormann HSM 44, Intertechno_V3 32, Marantec 49, MegaCode 24, Cham_Code 9, Holtek_HT12X 12, Legrand 18,
+Elplast 18, Allstar Firefly 18, KeyFinder 24, Marantec24 24, Feron 32, X10 32, Nord ICE 33, Mastercode 36,
+Dickert_MAHS 36, Treadmill37 37 and Hollarm 42. GangQi keys can be read and sent but not created, as
+part of their checksum is not known.
 
 - Only fixed codes can be created. Creating a rolling-code remote (one whose counter the app advances
   on every send) is not implemented.
@@ -651,8 +769,11 @@ The driver is `src/platform/st25r3916.*`. Its chip set-up follows M5Stack's
 - **The SPI node.** The stock device tree has no third chip select on SPI0. The BSP ships an overlay
   that adds it, `spi0-spidev2-gpio22-overlay`. When `/dev/spidev0.2` is missing the app loads that
   overlay itself (`dtoverlay -d /boot/firmware/overlays spi0-spidev2-gpio22-overlay`), which needs root
-  and lasts until reboot. If that fails, add `dtoverlay=spi0-spidev2-gpio22-overlay` to
-  `/boot/firmware/config.txt` and reboot once.
+  and lasts until reboot. Where sudo wants a password (Gh0st OS), the page asks for it: type it on the
+  keyboard and press ENTER (ESC cancels). ZeroSub then loads the overlay with `sudo -S` and also adds
+  it to `/boot/firmware/config.txt` (under `[all]`), so the password is asked only once. The password
+  is kept in memory only for that one command. You can also add
+  `dtoverlay=spi0-spidev2-gpio22-overlay` to `config.txt` yourself and reboot once.
 - **Lifetime.** The chip is opened when a read, a write or an emulation starts and released when it
   ends or the page is left; the field is off in between. Each job runs on its own thread, so the UI
   stays responsive.
@@ -968,6 +1089,52 @@ low and output high, and `P` cycles the input's pull-up, pull-down or none. Inpu
 count level changes (`0` clears the counts). The pins are 3.3 V logic. Leaving the page gives them back
 their UART function.
 
+## QR Scanner
+
+**QR Scanner** on the main menu reads codes with the CardputerZero's camera. While the page is open
+the camera streams 1280x960 frames through libcamera; the newest frame is searched with
+[zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) for a QR code, Data Matrix, Aztec, PDF417 or 1D
+barcode (EAN-8 / EAN-13, UPC-A / UPC-E, Code 39 / 93 / 128, Codabar, ITF, DataBar). Leaving the
+page closes the camera.
+
+- **Left**: a colour preview, with a box around a code in view. The frame turns amber while frozen.
+- **Right**: the format and kind of the scan shown, then its fields (Wi-Fi: SSID, security and
+  password; contact: name, phone, email; event: title and times; 2FA: type, account and issuer, never
+  the secret) or its text. Below them the camera model, stream size and frame rate, and a message line.
+
+| Key | Action |
+| --- | --- |
+| `Enter` | Freeze the picture and the scan shown; again to scan on |
+| `5` | Save the scan shown, exactly as read, to `zerosub/QR/qr_<date>_<time>.txt` (on the SD card if one is mounted) |
+| `F` / `X` | Newer / older scans: the last ten distinct codes are kept, also after leaving the page |
+| `0` | Clear the history |
+| `Z` / `ESC` | Back to the main menu |
+
+Codes read best 10-30 cm from the lens, filling a third of the preview or more, in good light. On a
+Camera Module 3 the app turns on continuous autofocus; fixed-focus modules have a set focus distance.
+
+```ini
+[camera]
+enabled=yes
+# 180 (default) turns the CardputerZero's upside-down sensor upright; 0 leaves it as it is
+rotation=180
+```
+
+- The camera must be enabled in the system (`camera_auto_detect=1` or the sensor's `dtoverlay` in
+  `config.txt`); `rpicam-hello --list-cameras` shows whether Linux sees it. With no camera the page
+  says *No camera* and why.
+- Only one program can use the camera at a time: close `rpicam-*` and other camera apps first.
+- The CardputerZero's camera has a fixed focus from about 10 cm. Hold a code 15-30 cm away, square
+  to the lens and filling about a third of the preview; on a phone screen, turn the brightness down
+  if the code looks washed out.
+- libcamera is not linked into the app. It sits in plug-ins in `/usr/lib/zerosub`, one per libcamera
+  version, since libcamera has no stable ABI: `libzerosub-camera-0.7.so` for M5's stock OS and
+  `libzerosub-camera-0.8.so` for Debian 13 based systems such as Gh0st OS. The page loads the one
+  whose libcamera is installed when it first opens, so the app starts even if libcamera or one of
+  its libraries is missing. The page then names what failed, e.g. *No camera: Missing libpisp.so.1*; the full
+  error is printed to the terminal when ZeroSub is started from one.
+- libcamera's own log is limited to errors; set `LIBCAMERA_LOG_LEVELS` to see more.
+
 ## Web Files
 
 **Web Files** on the main menu turns the device into a small file server for a
@@ -986,7 +1153,7 @@ dependencies are pulled in, an older version can be put back, and the same
 version can be reinstalled. The page shows apt's output live; the device's
 **Last** row shows *Installing...*, then the result. When ZeroSub runs as root apt is
 started directly; otherwise `sudo -n` is used, which fails instead
-of asking for a password. apt runs in its own session and logs to
+of asking for a password, and in a sandbox (see Permissions) the install is refused. apt runs in its own session and logs to
 `/tmp/zerosub-install-<uid>.log` (`-0` when root), so it finishes even if ZeroSub is closed or the
 package restarts it. After updating ZeroSub itself, restart the app to run the
 new version. Only one install runs at a time. Anyone with the PIN can install
@@ -1376,7 +1543,7 @@ By default, the debian package is copied to '$HOME' folder, normally it's under 
 On your device, install the copied package with `apt` and replace the package file name with the one you copied:
 
 ```shell
-sudo apt install --no-install-recommends ./ZeroSub_0.18.19_rev1_arm64.deb
+sudo apt install --no-install-recommends ./ZeroSub_0.18.35_rev1_arm64.deb
 ```
 
 
@@ -1547,7 +1714,7 @@ Debian packages are produced with CPack and written to `dist/`. The package file
 Default example:
 
 ```text
-dist/ZeroSub_0.18.19_rev1_arm64.deb
+dist/ZeroSub_0.18.35_rev1_arm64.deb
 ```
 
 Package layout:
@@ -1555,6 +1722,7 @@ Package layout:
 | Path | Content |
 | --- | --- |
 | `/usr/bin/zerosub` | Application executable. |
+| `/usr/lib/zerosub/libzerosub-camera-0.7.so`, `libzerosub-camera-0.8.so` | Camera plug-ins for the QR Scanner, one per libcamera version; the one that loads is used. |
 | `/etc/zerosub.conf` | System-default application settings, including the startup theme. |
 | `/usr/share/zerosub/` | Runtime assets: fonts, images, audio. |
 | `/usr/lib/tmpfiles.d/zerosub.conf` | Gives the `gpio` group write access to the Cap's `ext_5v_out` rail control. |

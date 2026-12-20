@@ -8,10 +8,13 @@
 
 #include "protocols/key_encoder.h"
 #include "protocols/rolling_codes.h"
+#include "protocols/tpms.h"
+#include "protocols/weather.h"
 #include "transmit_policy.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <utility>
 
@@ -55,6 +58,114 @@ std::string rolling_remote_text(const std::string& protocol, uint64_t key) {
                   static_cast<unsigned>(identity.serial),
                   static_cast<unsigned>(identity.button));
     return text;
+}
+
+/* "Toyota" for "TPMS Toyota". */
+const char* tpms_model_name(const char* protocol) {
+    return std::strncmp(protocol, "TPMS ", 5) == 0 ? protocol + 5 : protocol;
+}
+
+std::string tpms_id_text(const model::TpmsReading& reading) {
+    char text[16];
+    std::snprintf(text, sizeof(text), "%0*X", static_cast<int>(reading.id_digits), static_cast<unsigned>(reading.id));
+    return text;
+}
+
+/* "2.30 bar", the unit tyre pressures are usually quoted in outside North America. */
+std::string tpms_bar_text(double pressure_kpa) {
+    char text[24];
+    std::snprintf(text, sizeof(text), "%.2f bar", pressure_kpa / 100.0);
+    return text;
+}
+
+void add_tpms_rows(std::vector<BaseViewModel::InfoRow>& rows, const model::TpmsReading& reading) {
+    char text[64];
+    rows.push_back({"Sensor ID", tpms_id_text(reading)});
+    std::snprintf(text,
+                  sizeof(text),
+                  "%.0f kPa / %.2f bar / %.1f psi",
+                  reading.pressure_kpa,
+                  reading.pressure_kpa / 100.0,
+                  reading.pressure_kpa / 6.894757);
+    rows.push_back({"Pressure", text});
+    if (reading.has_temperature) {
+        std::snprintf(text, sizeof(text), "%.0f C", reading.temperature_c);
+        rows.push_back({"Temperature", text});
+    }
+    if (reading.battery_ok >= 0) {
+        rows.push_back({"Battery", reading.battery_ok ? "OK" : "Low"});
+    }
+}
+
+/* "21.3C" */
+std::string weather_temperature_text(double celsius) {
+    char text[16];
+    std::snprintf(text, sizeof(text), "%.1fC", celsius);
+    return text;
+}
+
+/* "ch2 21.3C 45%" for the Read list; only what the sensor sent. */
+std::string weather_summary(const model::WeatherReading& reading) {
+    std::string text;
+    if (reading.channel >= 0) {
+        text += "ch" + std::to_string(reading.channel);
+    }
+    if (reading.has_temperature) {
+        text += (text.empty() ? "" : " ") + weather_temperature_text(reading.temperature_c);
+    }
+    if (reading.has_humidity) {
+        text += (text.empty() ? "" : " ") + std::to_string(reading.humidity) + "%";
+    }
+    return text;
+}
+
+void add_weather_rows(std::vector<BaseViewModel::InfoRow>& rows, const model::WeatherReading& reading) {
+    char text[48];
+    std::snprintf(text, sizeof(text), "%0*X", static_cast<int>(reading.id_digits), static_cast<unsigned>(reading.id));
+    rows.push_back({"Sensor ID", text});
+    if (reading.model >= 0) {
+        std::snprintf(text, sizeof(text), "%04X", static_cast<unsigned>(reading.model));
+        rows.push_back({"Model code", text});
+    }
+    if (reading.channel >= 0) {
+        rows.push_back({"Channel", std::to_string(reading.channel)});
+    }
+    if (reading.has_temperature) {
+        std::snprintf(text,
+                      sizeof(text),
+                      "%.1f C / %.1f F",
+                      reading.temperature_c,
+                      reading.temperature_c * 9.0 / 5.0 + 32.0);
+        rows.push_back({"Temperature", text});
+    }
+    if (reading.has_humidity) {
+        rows.push_back({"Humidity", std::to_string(reading.humidity) + " %"});
+    }
+    if (reading.has_wind) {
+        std::snprintf(text, sizeof(text), "%.1f km/h", reading.wind_kmh);
+        rows.push_back({"Wind", text});
+    }
+    if (reading.battery_low >= 0) {
+        rows.push_back({"Battery", reading.battery_low ? "Low" : "OK"});
+    }
+    if (reading.button >= 0) {
+        rows.push_back({"Button", reading.button ? "Pressed" : "No"});
+    }
+}
+
+/*
+ * Two frames from the same weather sensor, carrying the same kind of reading:
+ * its next report, which updates the row rather than adding one.
+ */
+bool same_weather_sensor(const model::DecodedKey& left, const model::DecodedKey& right) {
+    model::WeatherReading left_reading;
+    model::WeatherReading right_reading;
+    return std::strcmp(left.protocol, right.protocol) == 0 && left.bits == right.bits &&
+           model::weather_reading(left, left_reading) && model::weather_reading(right, right_reading) &&
+           left_reading.id == right_reading.id && left_reading.channel == right_reading.channel &&
+           left_reading.model == right_reading.model &&
+           left_reading.has_temperature == right_reading.has_temperature &&
+           left_reading.has_humidity == right_reading.has_humidity;
 }
 
 /* Two rolling-code frames from the same remote and button: the same thing pressed again. */
@@ -121,6 +232,33 @@ std::string BaseViewModel::read_entry_text(std::size_t index) const {
 
     const auto& entry = read_history_[index];
     char text[96];
+    model::TpmsReading reading;
+    if (model::tpms_reading(entry.key, reading)) {
+        /* Tyre sensors are marked, and shown by sensor with their pressure. */
+        std::snprintf(text,
+                      sizeof(text),
+                      "[T] %s %s %s  %u.%02u  x%u",
+                      tpms_model_name(entry.key.protocol),
+                      tpms_id_text(reading).c_str(),
+                      tpms_bar_text(reading.pressure_kpa).c_str(),
+                      static_cast<unsigned>(entry.frequency_hz / 1000000U),
+                      static_cast<unsigned>((entry.frequency_hz % 1000000U) / 10000U),
+                      static_cast<unsigned>(entry.repeats));
+        return text;
+    }
+    model::WeatherReading weather;
+    if (model::weather_reading(entry.key, weather)) {
+        /* Weather sensors are marked, and shown with their latest reading. */
+        std::snprintf(text,
+                      sizeof(text),
+                      "[W] %s %s  %u.%02u  x%u",
+                      entry.key.protocol,
+                      weather_summary(weather).c_str(),
+                      static_cast<unsigned>(entry.frequency_hz / 1000000U),
+                      static_cast<unsigned>((entry.frequency_hz % 1000000U) / 10000U),
+                      static_cast<unsigned>(entry.repeats));
+        return text;
+    }
     if (model::is_rolling_protocol(entry.key.protocol)) {
         /* Rolling codes are marked, and shown by remote where the frame tells which one it is. */
         const std::string remote = rolling_remote_text(entry.key.protocol, entry.key.key);
@@ -181,6 +319,13 @@ void BaseViewModel::add_read_key(const model::DecodedKey& key) {
         read_history_.front().frequency_hz == frequency_hz) {
         ++read_history_.front().repeats;
         read_history_.front().key.te_us = key.te_us;
+        return;
+    }
+    /* A weather sensor's next reading: keep one row per sensor, showing the latest. */
+    if (!read_history_.empty() && read_history_.front().frequency_hz == frequency_hz &&
+        same_weather_sensor(read_history_.front().key, key)) {
+        ++read_history_.front().repeats;
+        read_history_.front().key = key;
         return;
     }
     /* The next press of a rolling-code button is a new code: keep one row, showing the latest. */
@@ -470,6 +615,28 @@ void BaseViewModel::read_show_info() {
     const auto& entry = info_read_entry_;
 
     std::vector<InfoRow> rows;
+    model::TpmsReading reading;
+    if (model::tpms_reading(entry.key, reading)) {
+        info_sendable_ = false;
+        add_tpms_rows(rows, reading);
+        rows.push_back({"Frame", key_text(entry.key.key, entry.key.extra, entry.key.extra_bits)});
+        add_signal_rows(rows, entry.frequency_hz, platform::cc1101_preset_sub_file_name(entry.preset));
+        rows.push_back({"Seen", std::to_string(entry.repeats) + (entry.repeats == 1 ? " time" : " times")});
+        info_message_subject_.set("Tyre sensor: 5 saves it for reference. It cannot be sent.");
+        open_info(InfoSource::ReadKey, std::string(tpms_model_name(entry.key.protocol)) + " TPMS", std::move(rows));
+        return;
+    }
+    model::WeatherReading weather;
+    if (model::weather_reading(entry.key, weather)) {
+        info_sendable_ = false;
+        add_weather_rows(rows, weather);
+        rows.push_back({"Frame", key_text(entry.key.key, entry.key.extra, entry.key.extra_bits)});
+        add_signal_rows(rows, entry.frequency_hz, platform::cc1101_preset_sub_file_name(entry.preset));
+        rows.push_back({"Seen", std::to_string(entry.repeats) + (entry.repeats == 1 ? " time" : " times")});
+        info_message_subject_.set("Weather sensor: 5 saves it for reference. It cannot be sent.");
+        open_info(InfoSource::ReadKey, std::string(entry.key.protocol) + " sensor", std::move(rows));
+        return;
+    }
     rows.push_back({"Key", key_text(entry.key.key, entry.key.extra, entry.key.extra_bits)});
     info_sendable_ = !model::is_rolling_protocol(entry.key.protocol);
     if (info_sendable_) {
@@ -560,6 +727,30 @@ bool BaseViewModel::show_file_info(const std::string& path, std::string& error) 
         add_signal_rows(rows, details.frequency_hz, details.preset);
         add_pulse_rows(rows, details.pulses);
     }
+    else if (model::is_tpms_protocol(details.protocol)) {
+        info_sendable_ = false;
+        title = std::string(tpms_model_name(details.protocol.c_str())) + " TPMS";
+        model::TpmsReading reading;
+        if (model::tpms_reading(
+                details.protocol, details.bits, details.key, details.extra, details.extra_bits, reading)) {
+            add_tpms_rows(rows, reading);
+        }
+        rows.push_back({"Frame", key_text(details.key, details.extra, details.extra_bits)});
+        add_signal_rows(rows, details.frequency_hz, details.preset);
+        message += ": tyre sensor, cannot be sent";
+    }
+    else if (model::is_weather_protocol(details.protocol)) {
+        info_sendable_ = false;
+        title = details.protocol + " sensor";
+        model::WeatherReading reading;
+        if (model::weather_reading(
+                details.protocol, details.bits, details.key, details.extra, details.extra_bits, reading)) {
+            add_weather_rows(rows, reading);
+        }
+        rows.push_back({"Frame", key_text(details.key, details.extra, details.extra_bits)});
+        add_signal_rows(rows, details.frequency_hz, details.preset);
+        message += ": weather sensor, cannot be sent";
+    }
     else {
         title = details.protocol + " " + std::to_string(details.bits) + " bit";
         rows.push_back({"Key", key_text(details.key, details.extra, details.extra_bits)});
@@ -644,6 +835,14 @@ bool BaseViewModel::prepare_file_transmit(const std::string& path, TransmitJob& 
         message = "Rolling code: it cannot be sent";
         return false;
     }
+    if (!details.raw && model::is_tpms_protocol(details.protocol)) {
+        message = "Tyre sensor: it cannot be sent";
+        return false;
+    }
+    if (!details.raw && model::is_weather_protocol(details.protocol)) {
+        message = "Weather sensor: it cannot be sent";
+        return false;
+    }
     job.frequency_hz = details.frequency_hz;
     if (!preset_from_sub_file_name(details.preset, job.preset)) {
         message = "Cannot send: this modulation is not supported";
@@ -705,6 +904,14 @@ void BaseViewModel::info_send() {
         const auto& entry = info_read_entry_;
         if (model::is_rolling_protocol(entry.key.protocol)) {
             info_message_subject_.set("Rolling code: it cannot be sent");
+            return;
+        }
+        if (model::is_tpms_protocol(entry.key.protocol)) {
+            info_message_subject_.set("Tyre sensor: it cannot be sent");
+            return;
+        }
+        if (model::is_weather_protocol(entry.key.protocol)) {
+            info_message_subject_.set("Weather sensor: it cannot be sent");
             return;
         }
         job.frequency_hz = entry.frequency_hz;

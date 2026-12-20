@@ -16,6 +16,7 @@
 #include "nfc_worker.h"
 #include "pulse_capture.h"
 #include "pulse_transmitter.h"
+#include "qr_worker.h"
 #include "rfid_emulator.h"
 #include "rfid_reader.h"
 #include "subjects.h"
@@ -23,6 +24,7 @@
 #include "base_model.h"
 #include "infrared/ir_protocols.h"
 #include "protocols/key_decoder.h"
+#include "qr/qr_content.h"
 #include "rfid/em4100.h"
 
 #include "lvgl.h"
@@ -228,6 +230,27 @@ public:
     /* "http://<ip>:<port>" for every network interface that is up. */
     const std::vector<std::string>& web_urls() const;
 
+    /*
+     * QR Scanner: the camera runs while the page is open. The revision changes
+     * with every preview frame and every new scan.
+     */
+    struct QrScan {
+        /* "QRCode", "EAN-13" ... */
+        std::string format;
+        std::string text;
+        model::qr::Content content;
+    };
+    lv_subject_t* qr_revision_subject();
+    lv_subject_t* qr_message_subject();
+    const platform::QrWorker::Status& qr_status() const;
+    /* Codes read on this visit and earlier ones, newest first. */
+    const std::deque<QrScan>& qr_history() const;
+    /* The history entry shown: 0 is the newest. */
+    std::size_t qr_selection() const;
+    bool qr_paused() const;
+    /* The camera preview as an XRGB8888 image, QrWorker::kPreviewWidth x kPreviewHeight; nullptr before the first frame. */
+    const lv_image_dsc_t* qr_preview_image() const;
+
     /* Frequency analyzer. The revision changes once per completed sweep. */
     lv_subject_t* analyzer_revision_subject();
     lv_subject_t* analyzer_detected_subject();
@@ -359,6 +382,12 @@ public:
     void nfc_delete();
     /* Saved Tags: leaves the current folder. Returns false at the top of the library. */
     bool nfc_up();
+    /* Read and Tag: the last job stopped because loading the SPI overlay needs the user's sudo password. */
+    bool nfc_password_wanted() const;
+    /* Hands the typed password to sudo and runs the job again. `password` is wiped. */
+    void nfc_submit_password(std::string& password);
+    /* The user would rather not type it. */
+    void nfc_cancel_password();
 
     /*
      * The 125 kHz front-end's pins and the key library. A negative modulation
@@ -407,6 +436,17 @@ public:
     void configure_web(uint16_t port);
     /* A new PIN for the web server; every browser has to log in again. */
     void web_new_pin();
+
+    /* The camera behind the QR Scanner. */
+    void configure_qr(const platform::CameraConfig& config);
+    /* Enter: freeze the preview and the scan shown, or scan again. */
+    void qr_toggle_pause();
+    /* S: save the scan shown as a .txt file in zerosub/QR. */
+    void qr_save();
+    /* 0: forget the scan history. */
+    void qr_clear();
+    /* F / X: show a newer or an older scan. */
+    void qr_select(bool older);
 
     void add_field_next();
     void add_field_previous();
@@ -519,6 +559,12 @@ private:
     void sync_web_activity();
     void poll_web();
     static void web_timer_cb(lv_timer_t* timer);
+
+    void sync_qr_activity();
+    void poll_qr();
+    void qr_touch();
+    void qr_set_message();
+    static void qr_timer_cb(lv_timer_t* timer);
 
     void publish_all();
     void publish_meter_settings();
@@ -655,12 +701,31 @@ private:
     platform::WebServer::Status web_status_;
     std::vector<std::string> web_urls_;
 
+    reactive::IntSubject qr_revision_subject_;
+    reactive::StringSubject<96> qr_message_subject_;
+    platform::CameraConfig qr_config_;
+    /* Runs while the QR Scanner page is shown. */
+    std::unique_ptr<platform::QrWorker> qr_worker_;
+    lv_timer_t* qr_timer_{nullptr};
+    uint32_t qr_seen_revision_{0};
+    platform::QrWorker::Status qr_status_;
+    /* The worker's read count when the last scan was taken into the history. */
+    uint32_t qr_seen_reads_{0};
+    std::deque<QrScan> qr_history_;
+    std::size_t qr_selection_{0};
+    bool qr_paused_{false};
+    std::vector<uint32_t> qr_preview_pixels_;
+    lv_image_dsc_t qr_preview_dsc_{};
+
     /* NFC reader and library, as configured. */
     platform::St25r3916Config nfc_config_;
     std::string nfc_directory_;
     /* Exists only while a read, a write or an emulation is running. */
     std::unique_ptr<platform::NfcWorker> nfc_worker_;
     platform::NfcWorker::Job nfc_job_{platform::NfcWorker::Job::Read};
+    /* The tag the last job wrote or emulated, to run it again after a password. */
+    model::NfcTag nfc_job_source_;
+    bool nfc_password_wanted_{false};
     lv_timer_t* nfc_timer_{nullptr};
     uint32_t nfc_seen_revision_{0};
     /* The line under the rows of the Read and Tag pages. */

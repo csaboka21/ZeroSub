@@ -6,6 +6,8 @@
 
 #include "protocols/decoded_key.h"
 #include "protocols/stream_decoders.h"
+#include "protocols/tpms.h"
+#include "protocols/weather.h"
 
 #include <array>
 #include <cstdint>
@@ -29,6 +31,13 @@ namespace model {
  *
  * Rolling-code frames are recognised too (see rolling_codes.h) and reported on
  * the first frame. They are not decrypted.
+ *
+ * Tyre pressure sensors (see tpms.h) are reported on the first frame too, as
+ * their frames carry a CRC or checksum.
+ *
+ * Weather sensors (see weather.h) send each reading several times in a burst,
+ * so like fixed-code keys they are reported once a frame repeats; Oregon
+ * Scientific v3 frames, sent only once, are reported on the first.
  */
 class KeyDecoder {
 public:
@@ -53,6 +62,8 @@ private:
     std::vector<uint32_t> frame_;
     bool in_frame_{false};
     StreamDecoders stream_decoders_;
+    TpmsDecoder tpms_decoder_;
+    WeatherDecoder weather_decoder_;
 
     /* Keys seen once, waiting for their repeat. Several protocols may be waiting at once. */
     struct Candidate {

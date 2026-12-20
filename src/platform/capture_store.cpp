@@ -142,6 +142,18 @@ constexpr ExtraField kExtraFields[] = {
     {"Somfy Keytis", 0, "Duration_Counter", 24, false},
     {"Alutech AT-4N", 0, "CRC", 8, false},
     {"KingGates Stylo4k", 0, "Data", 36, true},
+    /* Tyre sensor frames (see protocols/tpms.h); the Flipper Zero has no key format for these. */
+    {"TPMS Toyota", 72, "Data", 8, true},
+    {"TPMS PMV-107J", 72, "Data", 8, true},
+    {"TPMS Renault", 72, "Data", 8, true},
+    {"TPMS Abarth 124", 72, "Data", 8, true},
+    {"TPMS Citroen", 80, "Data", 16, true},
+    {"TPMS Hyundai VDO", 80, "Data", 16, true},
+    {"TPMS EGQ Q85", 96, "Data", 32, true},
+    /* Weather sensor frames (see protocols/weather.h) longer than 64 bits. */
+    {"EMOS E601x", 120, "Data", 56, true},
+    {"TX8300", 72, "Data", 8, true},
+    {"Oregon3", 68, "Data", 4, true},
 };
 
 const ExtraField* extra_field_for(const std::string& protocol, uint32_t bits) {
@@ -389,7 +401,8 @@ bool save_key_capture(const std::string& directory,
            << "Protocol: " << capture.protocol << "\n"
            << "Bit: " << capture.bits << "\n"
            << "Key: " << key_bytes << "\n";
-    if (capture.protocol == "Princeton" || capture.protocol == "SMC5326") {
+    if (capture.protocol == "Princeton" || capture.protocol == "SMC5326" || capture.protocol == "Holtek_HT12X" ||
+        capture.protocol == "Legrand") {
         /* These remotes vary in speed, so the measured pulse length is part of the key. */
         output << "TE: " << capture.te_us << "\n";
     }

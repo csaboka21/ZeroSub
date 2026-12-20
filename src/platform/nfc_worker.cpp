@@ -7,6 +7,7 @@
 #include "nfc/des.h"
 #include "nfc/felica.h"
 #include "nfc/iso15693.h"
+#include "sudo_auth.h"
 
 #include <algorithm>
 #include <array>
@@ -892,15 +893,31 @@ constexpr const char* kOverlayDirectory = "/boot/firmware/overlays";
 constexpr const char* kOverlayName = "spi0-spidev2-gpio22-overlay";
 constexpr const char* kOverlayFile = "/boot/firmware/overlays/spi0-spidev2-gpio22-overlay.dtbo";
 constexpr const char* kDtoverlay = "/usr/bin/dtoverlay";
-constexpr const char* kSudo = "/usr/bin/sudo";
+
+/* Loads the overlay now, then puts it in config.txt (under [all]) unless it is there already. */
+constexpr const char* kLoadAndKeepScript =
+    "/usr/bin/dtoverlay -d /boot/firmware/overlays spi0-spidev2-gpio22-overlay || exit $?\n"
+    "f=/boot/firmware/config.txt\n"
+    "[ -f \"$f\" ] || exit 0\n"
+    "grep -q '^dtoverlay=spi0-spidev2-gpio22-overlay' \"$f\" && exit 0\n"
+    "[ -z \"$(tail -c1 \"$f\")\" ] || echo >> \"$f\"\n"
+    "printf '\\n[all]\\n# ZeroSub: NFC reader on SPI0 CS2 (GPIO22)\\ndtoverlay=spi0-spidev2-gpio22-overlay\\n' >> \"$f\"\n";
 
 /*
  * The reader sits on a third chip select of SPI0 that the stock device tree
  * does not have. The BSP ships an overlay adding it (CS2 on GPIO22); this
- * loads it when the spidev node is missing. It stays loaded until reboot.
+ * loads it when the spidev node is missing. Loaded with `sudo -n` it stays
+ * until reboot. When sudo wants a password `needs_password` is set; once the
+ * user has typed one, the overlay is also added to config.txt, so the
+ * password is asked for only once.
  */
-bool ensure_spi_node(const std::string& path, const std::atomic<bool>& cancel, std::string& error) {
+bool ensure_spi_node(const std::string& path,
+                     const std::atomic<bool>& cancel,
+                     std::string& error,
+                     bool& needs_password) {
+    needs_password = false;
     if (::access(path.c_str(), F_OK) == 0) {
+        platform::sudo_auth::forget_password();
         return true;
     }
     const std::string hint =
@@ -913,54 +930,74 @@ bool ensure_spi_node(const std::string& path, const std::atomic<bool>& cancel, s
         error = path + " is missing and the system has no " + kOverlayName + " overlay";
         return false;
     }
-    /* Loading an overlay needs root: run dtoverlay directly as root, otherwise
-       through `sudo -n`, which fails instead of asking for a password. */
-    std::vector<char*> argv;
-    if (::geteuid() != 0) {
-        argv.push_back(const_cast<char*>(kSudo));
-        argv.push_back(const_cast<char*>("-n"));
-        argv.push_back(const_cast<char*>("--"));
-    }
-    argv.push_back(const_cast<char*>(kDtoverlay));
-    argv.push_back(const_cast<char*>("-d"));
-    argv.push_back(const_cast<char*>(kOverlayDirectory));
-    argv.push_back(const_cast<char*>(kOverlayName));
-    argv.push_back(nullptr);
-    pid_t child = -1;
-    if (::posix_spawn(&child, argv[0], nullptr, nullptr, argv.data(), environ) != 0) {
-        error = std::string("could not run dtoverlay") + hint;
-        return false;
-    }
 
-    /* dtoverlay normally returns within a second. */
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
-    int status = 0;
-    for (;;) {
-        const pid_t result = ::waitpid(child, &status, WNOHANG);
-        if (result == child) {
+    using Result = platform::sudo_auth::RootRun::Result;
+    std::vector<std::string> command;
+    if (platform::sudo_auth::password_offered()) {
+        command = {"/bin/sh", "-c", kLoadAndKeepScript};
+    }
+    else {
+        command = {kDtoverlay, "-d", kOverlayDirectory, kOverlayName};
+    }
+    /* dtoverlay returns within a second; sudo pauses a few seconds after a wrong password. */
+    const auto run = platform::sudo_auth::run_as_root(command, std::chrono::seconds(10), &cancel);
+    switch (run.result) {
+        case Result::Ok:
             break;
-        }
-        const bool gone = result < 0 && errno != EINTR;
-        if (gone || cancel.load() || std::chrono::steady_clock::now() >= deadline) {
-            if (!gone) {
-                ::kill(child, SIGKILL);
-                ::waitpid(child, &status, 0);
-            }
+        case Result::NeedsPassword:
+            needs_password = true;
+            error = "Root password needed for the SPI overlay";
+            return false;
+        case Result::WrongPassword:
+            needs_password = true;
+            error = "Wrong password, try again";
+            return false;
+        case Result::Cancelled:
+            return false;
+        case Result::TimedOut:
             error = std::string("loading the SPI overlay did not finish") + hint;
             return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        case Result::Refused:
+            error = "could not load the SPI overlay: " + run.output + hint;
+            return false;
+        case Result::Failed:
+            error = "loading the SPI overlay failed (exit " + std::to_string(run.exit_code) + ")";
+            if (!run.output.empty()) {
+                error += ": " + run.output;
+            }
+            error += hint;
+            return false;
     }
 
     /* The node appears a moment after the overlay is applied. */
+    bool appeared = false;
     for (int attempt = 0; attempt < 100 && !cancel.load(); ++attempt) {
         if (::access(path.c_str(), F_OK) == 0) {
+            appeared = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if (!appeared) {
+        error = path + " did not appear after loading the SPI overlay";
+        if (!run.output.empty()) {
+            error += " (dtoverlay: " + run.output + ")";
+        }
+        error += hint;
+        return false;
+    }
+
+    /* The kernel creates the node as root:root 0600; udev gives it to the spi
+       group a little later. Opening it before then fails with EACCES, so wait
+       until this user may open it (root passes at once). */
+    for (int attempt = 0; attempt < 150 && !cancel.load(); ++attempt) {
+        if (::access(path.c_str(), R_OK | W_OK) == 0) {
             return true;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
-    error = path + " did not appear after loading the SPI overlay" + hint;
-    return false;
+    /* Still not allowed (user not in the spi group?): opening reports why. */
+    return true;
 }
 
 /* Emulation answers within the reader's timeout, so its thread should not wait behind others. */
@@ -974,7 +1011,8 @@ void raise_thread_priority() {
 
 #else // !ZEROSUB_HAVE_NFC_DEVICE
 
-bool ensure_spi_node(const std::string&, const std::atomic<bool>&, std::string&) {
+bool ensure_spi_node(const std::string&, const std::atomic<bool>&, std::string&, bool& needs_password) {
+    needs_password = false;
     /* Opening the chip reports that there is no SPI on this build. */
     return true;
 }
@@ -1074,7 +1112,12 @@ void NfcWorker::run() {
     }
 
     std::string error;
-    if (!ensure_spi_node(config_.spi_device, cancel_, error)) {
+    bool needs_password = false;
+    if (!ensure_spi_node(config_.spi_device, cancel_, error, needs_password)) {
+        if (needs_password) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            status_.needs_password = true;
+        }
         publish(Phase::Failed, error);
         return;
     }
